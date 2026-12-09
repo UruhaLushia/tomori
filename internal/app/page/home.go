@@ -5,6 +5,7 @@ import (
 	"math"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/UruhaLushia/tomori/internal/account"
@@ -46,81 +47,147 @@ type HomeActions struct {
 	LoadIcon                                                                                        func(minecraft.Instance)
 	LaunchInstance                                                                                  func(string)
 	Recover                                                                                         func()
-	Menu                                                                                            func(*ui.Context, ui.Element)
+	Menu                                                                                            func(ui.Element)
 }
 
 type HomeState struct {
-	Switching     bool
-	query         string
-	targetQuery   string
-	target, shown int
-	search        ui.Handle
-	switchGrid    ui.Handle
-	switchScroll  ui.ScrollState
+	switching    *ui.Signal[bool]
+	query        *ui.Signal[string]
+	target       *ui.Signal[int]
+	shown        int
+	searchEl     ui.Element
+	switchGrid   ui.Element
+	switchScroll *ui.ScrollState
 }
 
-func (p *HomeState) CloseSwitcher() { p.Switching, p.query, p.target = false, "", -1 }
+func (p *HomeState) init() {
+	if p.switching == nil {
+		p.switching = ui.NewSignal(false)
+		p.query = ui.NewSignal("")
+		p.target = ui.NewSignal(-1)
+		p.shown = -1
+		p.switchScroll = ui.NewScrollState()
+	}
+}
 
-func (p *HomeState) View(c *ui.Context, data HomeData, actions HomeActions) {
-	data.Compact = kit.CompactWidth(c)
-	pad, gap := kit.Pad(c), kit.Gap(c)
-	ui.Column(c).Fill().MinWidth(0).MinHeight(0).Children(func() {
-		ui.Box(c).FillWidth().Padding(pad, pad, 0, pad).Shrink(0).Children(func() {
-			v := data.Current
-			if actions.LoadIcon != nil && v.Name != "" {
-				actions.LoadIcon(v)
-			}
-			name := v.Name
-			if name == "" {
-				name = locales.ChooseAnInstance()
-			}
-			kit.IdentityHeader(c, kit.Identity{Icon: data.Icons[v.Key()], Name: name, Meta: kit.MetaLine(v.GameVersion, v.Loader, v.SourceName), Switch: true, Open: p.Switching}, func() { p.toggle(c) }, func() {
-				if v.Name != "" {
-					kit.IconButton(c, kit.Folder, false, actions.OpenDirectory).Label(locales.OpenInstanceFolder()).Tooltip(locales.OpenInstanceFolder())
-					if actions.Menu != nil {
-						target := ui.Box(c).Size(32, 32).Shrink(0)
-						target.Children(func() { kit.ContextMenuButton(c, target, locales.MoreInstanceActions()) })
-						actions.Menu(c, target)
-					}
+func (p *HomeState) CloseSwitcher() {
+	p.init()
+	p.switching.Set(false)
+	p.query.Set("")
+	p.target.Set(-1)
+	p.shown = -1
+}
+
+func (p *HomeState) CancelInteractions() {}
+
+func (p *HomeState) View(data func() HomeData, actions HomeActions) {
+	p.init()
+	pad, gap := kit.Pad(), kit.Gap()
+	ui.Watch(func() string {
+		v := data().Current
+		if v.Name == "" {
+			return ""
+		}
+		return v.Key()
+	}, func(key, _ string) {
+		if key != "" && actions.LoadIcon != nil {
+			actions.LoadIcon(ui.Untrack(data).Current)
+		}
+	})
+
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0)).Children(func() {
+		ui.Box().Style(s.Width(s.Fill), s.Padding(pad, pad, 0, pad), s.NoShrink(true)).Children(func() {
+			ui.DynamicOn(func() struct {
+				key, name, meta string
+				icon            *ui.Bitmap
+				open            bool
+			} {
+				d := data()
+				v := d.Current
+				name := v.Name
+				if name == "" {
+					name = locales.ChooseAnInstance()
 				}
+				return struct {
+					key, name, meta string
+					icon            *ui.Bitmap
+					open            bool
+				}{
+					key:  v.Key(),
+					name: name,
+					meta: kit.MetaLine(v.GameVersion, v.Loader, v.SourceName),
+					icon: d.Icons[v.Key()],
+					open: p.switching.Get(),
+				}
+			}, func(h struct {
+				key, name, meta string
+				icon            *ui.Bitmap
+				open            bool
+			}) {
+				kit.IdentityHeader(kit.Identity{Icon: h.icon, Name: h.name, Meta: h.meta, Switch: true, Open: h.open}, func() { p.toggle() }, func() {
+					if ui.Untrack(data).Current.Name != "" {
+						kit.IconButton(kit.Folder, false, actions.OpenDirectory).Label(locales.OpenInstanceFolder()).Tooltip(locales.OpenInstanceFolder())
+						if actions.Menu != nil {
+							target := ui.Box().Style(s.Width(32), s.Height(32), s.NoShrink(true))
+							target.Children(func() { kit.ContextMenuButton(target, locales.MoreInstanceActions()) })
+							actions.Menu(target)
+						}
+					}
+				})
 			})
 		})
-		body := ui.Column(c).Grow(1).FillWidth().MinHeight(0).Padding(gap, pad, gap, pad)
-		body.Children(func() {
-			c.Key(p.Switching)
-			kit.Crossfade(ui.Column(c).Fill().MinWidth(0).MinHeight(0)).Children(func() {
-				if p.Switching {
-					p.switchPanel(c, data, actions)
-					return
-				}
-				ui.Scroll(c).Scrollbars(false).Fill().MinHeight(0).Children(func() {
-					ui.Row(c).FillWidth().Wrap().Gap(kit.ColGap(c)).AlignItems(ui.Start).Children(func() {
-						ui.Column(c).Grow(3).Basis(kit.W(240)).MinWidth(0).Shrink(0).Children(func() { p.recent(c, data, actions) })
-						minWidth, maxWidth := kit.W(220), kit.W(300)
-						if data.Compact {
-							minWidth, maxWidth = kit.W(200), kit.W(240)
-						}
-						ui.Column(c).Grow(2).Basis(minWidth).MinWidth(0).MaxWidth(maxWidth).Shrink(0).Gap(24).Children(func() {
-							ui.Column(c).FillWidth().Children(func() { homeSimpleStatistics(c, data) })
-							ui.Column(c).FillWidth().Children(func() { homeUsage(c, data.Usage) })
+		ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0), s.Padding(gap, pad, gap, pad)).Children(func() {
+			ui.Show(p.switching, func() {
+				kit.Crossfade(ui.Column().Key("home-switch").Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0))).Children(func() {
+					p.switchPanel(data, actions)
+				})
+			}, func() {
+				kit.Crossfade(ui.Column().Key("home-main").Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0))).Children(func() {
+					ui.ScrollView().Scrollbars(false).Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0)).Children(func() {
+						ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(kit.ColGap()), s.Align(s.Start)).Children(func() {
+							ui.Column().Style(s.Grow(3), s.Basis(kit.W(240)), s.MinWidth(0), s.NoShrink(true)).Children(func() { p.recent(data, actions) })
+							ui.Column().Style(
+								s.Grow(2),
+								s.Basis(func() s.Length {
+									if kit.CompactWidth() {
+										return s.Px(kit.W(200))
+									}
+									return s.Px(kit.W(220))
+								}),
+								s.MinWidth(0),
+								s.MaxWidth(func() s.Length {
+									if kit.CompactWidth() {
+										return s.Px(kit.W(240))
+									}
+									return s.Px(kit.W(300))
+								}),
+								s.NoShrink(true), s.Gap(24),
+							).Children(func() {
+								ui.Column().Style(s.Width(s.Fill)).Children(func() { homeSimpleStatistics(data) })
+								ui.Column().Style(s.Width(s.Fill)).Children(func() { homeUsage(func() HomeUsage { return data().Usage }) })
+							})
 						})
 					})
 				})
 			})
 		})
-		p.footer(c, data, actions)
+		p.footer(data, actions)
 	})
 }
 
-func (p *HomeState) toggle(c *ui.Context) {
-	p.Switching = !p.Switching
-	p.query, p.target, p.shown = "", -1, -1
-	if p.Switching {
-		p.search.Focus(c)
+func (p *HomeState) toggle() {
+	p.init()
+	next := !p.switching.Peek()
+	p.switching.Set(next)
+	p.query.Set("")
+	p.target.Set(-1)
+	p.shown = -1
+	if next && p.searchEl.Valid() {
+		p.searchEl.Focus()
 	}
 }
 
-func (p *HomeState) switchPanel(c *ui.Context, data HomeData, actions HomeActions) {
+func (p *HomeState) switchPanel(data func() HomeData, actions HomeActions) {
 	selectInstance := func(v minecraft.Instance, launch bool) {
 		p.CloseSwitcher()
 		if actions.Select != nil {
@@ -130,229 +197,388 @@ func (p *HomeState) switchPanel(c *ui.Context, data HomeData, actions HomeAction
 			actions.LaunchInstance(v.Key())
 		}
 	}
-	if p.targetQuery != p.query {
-		p.targetQuery, p.target, p.shown = p.query, 0, -1
-		if p.query == "" {
-			p.target = -1
+	matches := func() []minecraft.Instance {
+		q := p.query.Get()
+		var list []minecraft.Instance
+		for _, instance := range data().Instances {
+			if MatchInstance(instance, q) {
+				list = append(list, instance)
+			}
 		}
-		p.switchScroll = ui.ScrollState{}
+		return list
 	}
-	var matches []minecraft.Instance
-	for _, instance := range data.Instances {
-		if MatchInstance(instance, p.query) {
-			matches = append(matches, instance)
+	ui.Watch(p.query.Get, func(q, prev string) {
+		if q == prev {
+			return
 		}
-	}
-	p.target = max(-1, min(p.target, len(matches)-1))
-	choose := func() {
-		if p.target >= 0 && p.target < len(matches) {
-			selectInstance(matches[p.target], false)
+		p.shown = -1
+		if q == "" {
+			p.target.Set(-1)
+		} else {
+			p.target.Set(0)
 		}
-	}
-	ui.Row(c).FillWidth().Height(kit.ControlH()).Gap(8).Shrink(0).Children(func() {
-		kit.SearchInput(c, &p.query, locales.SearchInstances()).Bind(&p.search).Grow(1).MaxWidth(320).OnSubmit(choose)
-		ui.Spacer(c)
-		kit.Ghost(c, locales.ManageInstance(), actions.OpenLibrary)
-		kit.IconLabel(c, kit.Plus, locales.New(), actions.New)
+		p.switchScroll.ScrollTo(0, 0)
 	})
-	c.OnShortcut(0, ui.KeyEscape, func() {
-		if p.query != "" {
-			p.query, p.target, p.shown = "", -1, -1
+	choose := func() {
+		m := ui.Untrack(matches)
+		idx := p.target.Peek()
+		if idx >= 0 && idx < len(m) {
+			selectInstance(m[idx], false)
+		}
+	}
+	ui.Row().Style(s.Width(s.Fill), s.Height(kit.ControlH()), s.Gap(8), s.NoShrink(true)).Children(func() {
+		kit.SearchInput(p.query, locales.SearchInstances()).OnSubmit(choose).AutoFocus().Ref(&p.searchEl).Style(s.Grow(1), s.MaxWidth(320))
+		ui.Spacer()
+		kit.Ghost(locales.ManageInstance(), actions.OpenLibrary)
+		kit.IconLabel(kit.Plus, locales.New(), actions.New)
+	})
+	ui.Shortcut(0, ui.KeyEscape, func() {
+		if p.query.Peek() != "" {
+			p.query.Set("")
+			p.target.Set(-1)
+			p.shown = -1
 		} else {
 			p.CloseSwitcher()
 		}
 	})
-	cols := max(1, int((p.switchGrid.Bounds(c).W+8)/(kit.W(kit.TileMinWidth)+8)))
+	colsForWidth := func(w float32) int {
+		return max(1, int((w+8)/(kit.W(kit.TileMinWidth)+8)))
+	}
 	for _, move := range []struct {
-		key   ui.Key
-		delta int
-	}{{ui.KeyLeft, -1}, {ui.KeyRight, 1}, {ui.KeyUp, -cols}, {ui.KeyDown, cols}} {
-		c.OnShortcut(0, move.key, func() {
-			if p.target < 0 {
-				p.target = 0
+		key ui.Key
+		dx  int
+		dy  int
+	}{{ui.KeyLeft, -1, 0}, {ui.KeyRight, 1, 0}, {ui.KeyUp, 0, -1}, {ui.KeyDown, 0, 1}} {
+		ui.Shortcut(0, move.key, func() {
+			m := ui.Untrack(matches)
+			if len(m) == 0 {
+				return
+			}
+			cols := colsForWidth(p.switchGrid.LayoutBounds().W)
+			delta := move.dx + move.dy*cols
+			cur := p.target.Peek()
+			if cur < 0 {
+				p.target.Set(0)
 			} else {
-				p.target = max(0, min(len(matches)-1, p.target+move.delta))
+				p.target.Set(max(0, min(len(m)-1, cur+delta)))
 			}
 		})
 	}
-	c.OnShortcut(0, ui.KeyEnter, choose)
-	if len(matches) == 0 {
-		title, hint := locales.NoMatchingInstances(), locales.TryAnotherNameVersionOrLoader()
-		var action func()
-		if len(data.Instances) == 0 {
-			title, hint = locales.NoGameInstances(), locales.CreateAnInstanceOrImportAModpackToGetStarted()
-			action = func() { kit.Button(c, locales.New(), actions.New) }
-		}
-		kit.EmptyState(c, kit.Cube, title, hint, action)
-		return
-	}
-	// Scroll content extends far enough to retain the tile's bleed and focus ring.
-	ui.Scroll(c).Scrollbars(false).Bind(&p.switchGrid).TrackScroll(&p.switchScroll).Grow(1).AlignSelf(ui.Stretch).MinHeight(0).Margin(12, -12, 0, -12).Padding(0, 4).Children(func() { // uilint:ignore U05 C-SWITCH-7 requires 12px scroll bleed
-		ui.Column(c).FillWidth().Padding(4, 0, kit.Gap(c), 0).Gap(8).Children(func() {
-			for start := 0; start < len(matches); start += cols {
-				ui.Row(c).FillWidth().Gap(8).Children(func() {
-					for j := range cols {
-						i := start + j
-						if i >= len(matches) {
-							ui.Box(c).Grow(1).Basis(0).MinWidth(0)
-							continue
-						}
-						v := matches[i]
-						c.Key(v.Key())
-						ui.Box(c).Grow(1).Basis(0).MinWidth(0).Height(kit.H(56, kit.Strong, kit.Caption)).Children(func() {
-							if actions.LoadIcon != nil {
-								actions.LoadIcon(v)
-							}
-							activity := InstanceActivity{}
-							if data.Activity != nil {
-								activity = data.Activity(v.Key())
-							}
-							tile := kit.Tile(c, kit.TileData{Icon: data.Icons[v.Key()], Title: v.Name, Subtitle: kit.MetaLine(v.GameVersion, v.Loader), Current: v.Key() == data.Current.Key(), Running: activity.Running, Target: i == p.target, Disabled: data.Busy || activity.Active || !v.CanLaunch()}, func() { selectInstance(v, false) }, func() { selectInstance(v, true) }).FillWidth().MinWidth(0)
-							if p.target >= 0 && i == p.target && p.shown != i {
-								tile.ScrollIntoView()
-								p.shown = i
-							}
-						})
+	ui.Shortcut(0, ui.KeyEnter, choose)
+
+	ui.Show(func() bool { return len(matches()) == 0 }, func() {
+		ui.Show(func() bool { return len(data().Instances) == 0 }, func() {
+			kit.EmptyState(kit.Cube, locales.NoGameInstances(), locales.CreateAnInstanceOrImportAModpackToGetStarted(), func() {
+				kit.Button(locales.New(), actions.New)
+			})
+		}, func() {
+			kit.EmptyState(kit.Cube, locales.NoMatchingInstances(), locales.TryAnotherNameVersionOrLoader(), nil)
+		})
+	}, func() {
+		// Scroll content extends far enough to retain the tile's bleed and focus ring.
+		scroll := ui.ScrollView().Scrollbars(false).Ref(&p.switchGrid).TrackScroll(p.switchScroll).Style(
+			s.Grow(1), s.AlignSelf(s.Stretch), s.MinHeight(0), s.Margin(12, -12, 0, -12), s.Padding(0, 4),
+		) // uilint:ignore U05 C-SWITCH-7 requires 12px scroll bleed
+		gridSize := scroll.Size()
+		scroll.Children(func() {
+			ui.Box().Style(
+				s.Width(s.Fill), s.Padding(4, 0, kit.Gap(), 0), s.Gap(8),
+				s.Columns(func() s.TrackList { return s.Repeat(colsForWidth(gridSize.Get().Width), s.Fr(1)) }),
+			).Children(func() {
+				ui.For(matches, func(v minecraft.Instance) string { return v.Key() }, func(v minecraft.Instance) {
+					key := v.Key()
+					if actions.LoadIcon != nil {
+						actions.LoadIcon(v)
 					}
+					var tileBox ui.Element
+					tileBox = ui.Box().Key(key).Style(s.Width(s.Fill), s.MinWidth(0), s.Height(kit.H(56, kit.Strong, kit.Caption))).Ref(&tileBox).Children(func() {
+						ui.DynamicOn(func() struct {
+							icon                     *ui.Bitmap
+							current, running, target bool
+							disabled                 bool
+						} {
+							d := data()
+							activity := InstanceActivity{}
+							if d.Activity != nil {
+								activity = d.Activity(key)
+							}
+							t := p.target.Get()
+							isTarget := false
+							if t >= 0 {
+								for i, item := range matches() {
+									if i == t && item.Key() == key {
+										isTarget = true
+										break
+									}
+								}
+							}
+							return struct {
+								icon                     *ui.Bitmap
+								current, running, target bool
+								disabled                 bool
+							}{
+								icon:     d.Icons[key],
+								current:  key == d.Current.Key(),
+								running:  activity.Running,
+								target:   isTarget,
+								disabled: d.Busy || activity.Active || !v.CanLaunch(),
+							}
+						}, func(ts struct {
+							icon                     *ui.Bitmap
+							current, running, target bool
+							disabled                 bool
+						}) {
+							kit.Tile(kit.TileData{
+								Icon: ts.icon, Title: v.Name, Subtitle: kit.MetaLine(v.GameVersion, v.Loader),
+								Current: ts.current, Running: ts.running, Target: ts.target, Disabled: ts.disabled,
+							}, func() { selectInstance(v, false) }, func() { selectInstance(v, true) }).Style(s.Width(s.Fill), s.MinWidth(0))
+						})
+					})
+					ui.Watch(func() int { return p.target.Get() }, func(t, _ int) {
+						if t < 0 || p.shown == t {
+							return
+						}
+						m := ui.Untrack(matches)
+						if t < len(m) && m[t].Key() == key {
+							p.shown = t
+							tileBox.ScrollIntoView(ui.ScrollIntoViewOptions{})
+						}
+					})
 				})
-			}
+			})
 		})
 	})
 }
 
-func (p *HomeState) footer(c *ui.Context, data HomeData, actions HomeActions) {
-	ui.Row(c).FillWidth().Height(kit.H(64, kit.Strong, kit.Caption)).Shrink(0).BorderWidth(1, 0, 0, 0).BorderColor(kit.LineSoft).Padding(0, kit.Pad(c)).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Box(c).Grow(1).MinWidth(0).Margin(0, 16, 0, 0).Children(func() { homeStatus(c, data, actions) })
-		characterTile(c, data, actions)
-		label, icon, face, click := locales.LaunchGame(), kit.Play, kit.LaunchPrimary, actions.Launch
-		disabled := data.Busy
+func (p *HomeState) footer(data func() HomeData, actions HomeActions) {
+	ui.Row().Style(s.Width(s.Fill), s.Height(kit.H(64, kit.Strong, kit.Caption)), s.NoShrink(true), s.BorderColor(kit.LineSoft), s.Padding(0, kit.Pad()), s.Gap(8), s.Align(s.Center), s.BorderWidth(1, 0, 0, 0)).Children(func() {
+		ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Margin(0, 16, 0, 0)).Children(func() { homeStatus(data, actions) })
+		characterTile(data, actions)
+		ui.DynamicOn(func() struct {
+			noInstance, canceling, finishing, running, launching, busy bool
+		} {
+			d := data()
+			return struct {
+				noInstance, canceling, finishing, running, launching, busy bool
+			}{
+				noInstance: d.Current.Name == "",
+				canceling:  d.Canceling,
+				finishing:  d.Finishing,
+				running:    d.Running,
+				launching:  d.Launching,
+				busy:       d.Busy,
+			}
+		}, func(st struct {
+			noInstance, canceling, finishing, running, launching, busy bool
+		}) {
+			label, icon, face, click := locales.LaunchGame(), kit.Play, kit.LaunchPrimary, actions.Launch
+			disabled := st.busy
+			switch {
+			case st.noInstance:
+				label, icon, click, disabled = locales.ChooseAnInstance(), kit.ChevronDown, func() { p.toggle() }, false
+			case st.canceling:
+				label, icon, face, click, disabled = locales.StopGame(), kit.Stop, kit.LaunchDanger, actions.Stop, true
+			case st.finishing:
+				label, icon, face, click, disabled = locales.CancelCommand(), kit.Close, kit.LaunchSecondary, actions.Stop, false
+			case st.running:
+				label, icon, face, click, disabled = locales.StopGame(), kit.Stop, kit.LaunchDanger, actions.Stop, false
+			case st.launching:
+				label, icon, face, click, disabled = locales.CancelLaunch(), kit.Close, kit.LaunchSecondary, actions.Stop, false
+			}
+			kit.LaunchButton(face, icon, label, click).Disabled(disabled)
+		})
+	})
+}
+
+func homeStatus(data func() HomeData, actions HomeActions) {
+	status := ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center))
+	statusSize := status.Size()
+	info := ui.NewMemo(func() struct {
+		state, detail string
+		icon          *ui.SVG
+		color         s.Color
+		spinner, dot  bool
+		showState     bool
+	} {
+		d := data()
+		state, detail, icon, color := locales.LastPlayed(), relativePlayTime(d.Statistics.LastPlayed), kit.Clock, kit.Muted
+		spinner, dot, lastPlayed := false, false, false
+		if detail == "" {
+			state = locales.NotPlayedYet()
+		}
 		switch {
-		case data.Current.Name == "":
-			label, icon, click, disabled = locales.ChooseAnInstance(), kit.ChevronDown, func() { p.toggle(c) }, false
-		case data.Canceling:
-			label, icon, face, click, disabled = locales.StopGame(), kit.Stop, kit.LaunchDanger, actions.Stop, true
-		case data.Finishing:
-			label, icon, face, click, disabled = locales.CancelCommand(), kit.Close, kit.LaunchSecondary, actions.Stop, false
-		case data.Running:
-			label, icon, face, click, disabled = locales.StopGame(), kit.Stop, kit.LaunchDanger, actions.Stop, false
-		case data.Launching:
-			label, icon, face, click, disabled = locales.CancelLaunch(), kit.Close, kit.LaunchSecondary, actions.Stop, false
+		case d.Current.Name == "":
+			state, detail, icon = locales.NoInstanceSelected(), "", kit.Cube
+		case d.Canceling:
+			state, detail, spinner, color = locales.Stopping(), locales.WaitingForTheGameToExit(), true, kit.Accent
+		case d.Finishing:
+			state, detail, spinner, color = locales.RunningPostExitCommands(), d.Status, true, kit.Accent
+		case d.Running:
+			state, detail, dot, color = locales.Running2(), locales.RunningFor()+" "+elapsed(d.Since), true, kit.Green
+		case d.Launching:
+			state, detail, spinner, color = locales.Launching(), d.Status, true, kit.Accent
+		case d.Busy:
+			state, detail, spinner = d.BusyStatus, locales.ReadyToLaunchWhenTheCurrentTaskFinishes(), true
+			if state == "" {
+				state = locales.WaitingForOtherTasks()
+			}
+		case d.Failure != "":
+			state, detail, dot, color = locales.LaunchFailed(), d.Failure, true, kit.Red
+		case d.OtherRunning != "":
+			state, detail, dot, color = d.OtherRunning+" "+locales.Running3(), elapsed(d.OtherSince), true, kit.Green
+		default:
+			lastPlayed = detail != ""
 		}
-		kit.LaunchButton(c, face, icon, label, click).Disabled(disabled)
+		width := statusSize.Get().Width
+		showState := !lastPlayed || width >= 16+8+kit.TextWidth(state, kit.Strong)+8+kit.TextWidth(detail, kit.Caption)
+		return struct {
+			state, detail string
+			icon          *ui.SVG
+			color         s.Color
+			spinner, dot  bool
+			showState     bool
+		}{state: state, detail: detail, icon: icon, color: color, spinner: spinner, dot: dot, showState: showState}
 	})
-}
 
-func homeStatus(c *ui.Context, data HomeData, actions HomeActions) {
-	state, detail, icon, color := locales.LastPlayed(), relativePlayTime(data.Statistics.LastPlayed), kit.Clock, kit.Muted
-	spinner, dot, lastPlayed := false, false, false
-	if detail == "" {
-		state = locales.NotPlayedYet()
-	}
-	switch {
-	case data.Current.Name == "":
-		state, detail, icon = locales.NoInstanceSelected(), "", kit.Cube
-	case data.Canceling:
-		state, detail, spinner, color = locales.Stopping(), locales.WaitingForTheGameToExit(), true, kit.Accent
-	case data.Finishing:
-		state, detail, spinner, color = locales.RunningPostExitCommands(), data.Status, true, kit.Accent
-	case data.Running:
-		state, detail, dot, color = locales.Running2(), locales.RunningFor()+" "+elapsed(data.Since), true, kit.Green
-	case data.Launching:
-		state, detail, spinner, color = locales.Launching(), data.Status, true, kit.Accent
-	case data.Busy:
-		state, detail, spinner = data.BusyStatus, locales.ReadyToLaunchWhenTheCurrentTaskFinishes(), true
-		if state == "" {
-			state = locales.WaitingForOtherTasks()
-		}
-	case data.Failure != "":
-		state, detail, dot, color = locales.LaunchFailed(), data.Failure, true, kit.Red
-	case data.OtherRunning != "":
-		state, detail, dot, color = data.OtherRunning+" "+locales.Running3(), elapsed(data.OtherSince), true, kit.Green
-	default:
-		lastPlayed = detail != ""
-	}
-	status := ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center)
-	type statusLayout struct{ viewport, width float32 }
-	layout := ui.Local(status, "status-layout", func() statusLayout { return statusLayout{} })
-	viewport, _ := c.Size()
-	width := status.LayoutBounds().W
-	if layout.viewport != viewport || layout.width != width {
-		layout.viewport, layout.width = viewport, width
-		// Check the committed width again after the footer has been laid out.
-		c.After(0)
-	}
-	showState := !lastPlayed || width >= 16+8+kit.TextWidth(c, state, kit.Strong)+8+kit.TextWidth(c, detail, kit.Caption)
 	status.Children(func() {
-		ui.Box(c).Size(16, 16).Shrink(0).Center().Children(func() {
-			if spinner {
-				c.Key("status-spinner")
-				ui.Spinner(c).Size(16, 16).TextColor(color)
-			} else if dot {
-				kit.StatusDot(c, color)
-			} else {
-				ui.Icon(c, icon).FontSize(16).TextColor(color)
-			}
-		})
-		ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
-			if showState {
-				c.Key("state")
-				kit.Line(c, state, kit.Strong).Shrink(1).ContentTransition(kit.ValueMotion)
-			}
-			if detail != "" {
-				c.Key("detail")
-				kit.Line(c, detail, kit.Caption).Shrink(1).ContentTransition(kit.ValueMotion)
-			}
-			if data.Launching && !data.Running && !data.Finishing && !data.Canceling {
-				kit.Progress(c, data.Progress).Absolute().Left(0).Bottom(-8).Width(kit.W(240)).MaxWidthPercent(100).Height(4)
-			}
-		})
-		if data.Failure != "" && !data.Launching && !data.Busy {
-			if data.FailureAction != "" && actions.Recover != nil {
-				label := locales.Repair()
-				if data.FailureAction == "login" {
-					label = locales.SignInAgain()
+		ui.Box().Style(s.Width(16), s.Height(16), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+			ui.DynamicOn(func() struct {
+				spinner, dot bool
+				icon         *ui.SVG
+				color        s.Color
+			} {
+				v := info.Get()
+				return struct {
+					spinner, dot bool
+					icon         *ui.SVG
+					color        s.Color
+				}{spinner: v.spinner, dot: v.dot, icon: v.icon, color: v.color}
+			}, func(v struct {
+				spinner, dot bool
+				icon         *ui.SVG
+				color        s.Color
+			}) {
+				if v.spinner {
+					ui.Spinner().Key("status-spinner").Style(s.Width(16), s.Height(16), s.TextColor(v.color))
+				} else if v.dot {
+					kit.StatusDot(v.color)
+				} else {
+					ui.Icon(v.icon).Style(s.FontSize(16), s.TextColor(v.color))
 				}
-				kit.Ghost(c, label, actions.Recover).Height(kit.TabH())
-			} else {
-				kit.Ghost(c, locales.ViewLogs(), actions.ViewLog).Height(kit.TabH())
-			}
-		}
+			})
+		})
+		ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Show(func() bool { return info.Get().showState }, func() {
+				kit.Line(func() string { return info.Get().state }, kit.Strong).Key("state").Style(s.Shrink(1)).ContentTransition(kit.ValueMotion)
+			})
+			ui.Show(func() bool { return info.Get().detail != "" }, func() {
+				kit.Line(func() string { return info.Get().detail }, kit.Caption).Key("detail").Style(s.Shrink(1)).ContentTransition(kit.ValueMotion)
+			})
+			ui.Show(func() bool {
+				d := data()
+				return d.Launching && !d.Running && !d.Finishing && !d.Canceling
+			}, func() {
+				kit.Progress(func() float64 { return data().Progress }).Style(
+					s.Position(s.Absolute), s.Left(0), s.Bottom(-8), s.Width(kit.W(240)), s.MaxWidth(s.Percent(100)), s.Height(4),
+				)
+			})
+		})
+		ui.Show(func() bool {
+			d := data()
+			return d.Failure != "" && !d.Launching && !d.Busy
+		}, func() {
+			ui.DynamicOn(func() string {
+				d := data()
+				if d.FailureAction != "" && actions.Recover != nil {
+					return d.FailureAction
+				}
+				return "log"
+			}, func(mode string) {
+				if mode != "log" {
+					label := locales.Repair()
+					if mode == "login" {
+						label = locales.SignInAgain()
+					}
+					kit.Ghost(label, actions.Recover).Style(s.Height(kit.TabH()))
+				} else {
+					kit.Ghost(locales.ViewLogs(), actions.ViewLog).Style(s.Height(kit.TabH()))
+				}
+			})
+		})
 	})
 }
 
-func characterTile(c *ui.Context, data HomeData, actions HomeActions) {
-	w, _ := c.Size()
-	width := kit.W(176)
-	compact := w < kit.W(176)+kit.W(160)+2*kit.Pad(c)+240
-	if compact {
-		width = 40
+func characterTile(data func() HomeData, actions HomeActions) {
+	c := ui.Current()
+	winSize := c.Size()
+	compact := func() bool {
+		return winSize.Get().Width < kit.W(176)+kit.W(160)+2*kit.Pad()+240
 	}
-	el := kit.RowButton(c, "", false, nil).Width(width).Height(kit.H(40, kit.Strong, kit.Caption)).Shrink(0).Radius(kit.RadiusM).Padding(0, 8).Gap(8).Border(1, kit.LineColor).Label(locales.ChooseAccount())
-	if compact {
-		el.Padding(0).Center().Tooltip(data.Account.Name)
-	}
-	el.Children(func() {
-		if data.Account.ID == "" {
-			ui.Box(c).Size(28, 28).Shrink(0).Radius(kit.RadiusS).Center().Background(kit.AccentSoft).Children(func() { ui.Icon(c, kit.User).FontSize(16).TextColor(kit.AccentText) })
-		} else {
-			kit.PlayerAvatar(c, data.Avatar, data.Account.Initial(), 28)
-		}
-		if compact {
-			return
-		}
-		ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-			name := data.Account.Name
-			if name == "" {
-				name = locales.AddAccount()
+	el := kit.RowButton("", false, nil).Style(
+		s.Width(func() s.Length {
+			if compact() {
+				return s.Px(40)
 			}
-			kit.Line(c, name, kit.Strong).ContentTransition(kit.ValueMotion)
-			if data.Account.ID != "" {
-				kit.Line(c, data.Account.Label(), kit.Caption)
+			return s.Px(kit.W(176))
+		}),
+		s.Height(kit.H(40, kit.Strong, kit.Caption)), s.NoShrink(true), s.Radius(kit.RadiusM),
+		s.Padding(func() s.Edges {
+			if compact() {
+				return s.Pad(0)
 			}
-		})
-		ui.Icon(c, kit.UpDown).FontSize(16).TextColor(kit.Muted)
+			return s.Pad(0, 8)
+		}),
+		s.Justify(func() s.Alignment {
+			if compact() {
+				return s.Center
+			}
+			return s.Start
+		}),
+		s.Gap(8), s.BorderWidth(1), s.BorderColor(kit.LineColor),
+	).Label(locales.ChooseAccount()).Tooltip(func() string {
+		if compact() {
+			return data().Account.Name
+		}
+		return ""
 	})
-	kit.AccountMenu(c, el, data.Accounts, actions.SelectAccount, actions.AddAccount, actions.ManageAccounts)
+	el.Children(func() {
+		ui.Show(func() bool { return data().Account.ID == "" }, func() {
+			ui.Box().Style(s.Width(28), s.Height(28), s.NoShrink(true), s.Radius(kit.RadiusS), s.Align(s.Center), s.Justify(s.Center), s.Background(kit.AccentSoft)).Children(func() {
+				ui.Icon(kit.User).Style(s.FontSize(16), s.TextColor(kit.AccentText))
+			})
+		}, func() {
+			ui.DynamicOn(func() struct {
+				avatar  *ui.Bitmap
+				initial string
+			} {
+				d := data()
+				return struct {
+					avatar  *ui.Bitmap
+					initial string
+				}{avatar: d.Avatar, initial: d.Account.Initial()}
+			}, func(a struct {
+				avatar  *ui.Bitmap
+				initial string
+			}) {
+				kit.PlayerAvatar(a.avatar, a.initial, 28)
+			})
+		})
+		ui.Show(func() bool { return !compact() }, func() {
+			ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+				kit.Line(func() string {
+					if name := data().Account.Name; name != "" {
+						return name
+					}
+					return locales.AddAccount()
+				}, kit.Strong).ContentTransition(kit.ValueMotion)
+				ui.Show(func() bool { return data().Account.ID != "" }, func() {
+					kit.Line(func() string { return data().Account.Label() }, kit.Caption)
+				})
+			})
+			ui.Icon(kit.UpDown).Style(s.FontSize(16), s.TextColor(kit.Muted))
+		})
+	})
+	kit.AccountMenu(el, func() []kit.AccountItem { return data().Accounts }, actions.SelectAccount, actions.AddAccount, actions.ManageAccounts)
 }
 
 type HomeRecent struct {
@@ -382,97 +608,159 @@ type HomePackStatistics struct {
 	Launches      int
 }
 
-func (p *HomeState) recent(c *ui.Context, data HomeData, actions HomeActions) {
-	kit.SectionHeader(c, locales.RecentlyPlayed(), func() { kit.Ghost(c, locales.All2(), actions.OpenLibrary).Height(kit.TabH()) })
-	if len(data.Recent) == 0 {
-		if data.Loading {
-			kit.Loading(c)
-		} else {
-			kit.EmptyState(c, kit.Clock, locales.NoPlayHistory(), "", func() { kit.Button(c, locales.OpenLibrary(), actions.OpenLibrary) })
-		}
-		return
-	}
-	// Keep the list height stable while the window is resized; the page scroll
-	// carries any rows that do not fit in the current viewport.
-	count := min(6, len(data.Recent))
-	ui.Column(c).FillWidth().Shrink(0).Margin(4, -8, 0, -8).Children(func() {
-		ui.Column(c).FillWidth().Children(func() {
-			for _, recent := range data.Recent[:min(count, len(data.Recent))] {
-				c.Key(recent.Instance.Key() + recent.Path + recent.Address)
-				row := kit.RowButton(c, recent.Name, false, func() {
-					if actions.OpenRecent != nil {
-						actions.OpenRecent(recent)
-					}
-				}).Height(kit.RowDoubleH()).Padding(0, 8).Gap(12).Radius(kit.RadiusM)
-				row.Children(func() {
-					icon := kit.Folder
-					if recent.Address != "" {
-						icon = kit.Grid
-					}
-					kit.IconBadge(c, icon, 32)
-					ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-						kit.Line(c, recent.Name, kit.Strong)
-						ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-							kit.InstanceIcon(c, data.Icons[recent.Instance.Key()], 12)
-							kit.Line(c, kit.MetaLine(recent.Instance.Name, recent.Detail), kit.Caption)
+func (p *HomeState) recent(data func() HomeData, actions HomeActions) {
+	kit.SectionHeader(locales.RecentlyPlayed(), func() { kit.Ghost(locales.All2(), actions.OpenLibrary).Style(s.Height(kit.TabH())) })
+	ui.Show(func() bool { return len(data().Recent) == 0 }, func() {
+		ui.Show(func() bool { return data().Loading }, func() {
+			kit.Loading()
+		}, func() {
+			kit.EmptyState(kit.Clock, locales.NoPlayHistory(), "", func() { kit.Button(locales.OpenLibrary(), actions.OpenLibrary) })
+		})
+	}, func() {
+		// Keep the list height stable while the window is resized; the page scroll
+		// carries any rows that do not fit in the current viewport.
+		ui.Column().Style(s.Width(s.Fill), s.NoShrink(true), s.Margin(4, -8, 0, -8)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill)).Children(func() {
+				ui.For(func() []HomeRecent {
+					r := data().Recent
+					return r[:min(6, len(r))]
+				}, func(r HomeRecent) string {
+					return r.Instance.Key() + r.Path + r.Address
+				}, func(recent HomeRecent) {
+					row := kit.RowButton(recent.Name, false, func() {
+						if actions.OpenRecent != nil {
+							actions.OpenRecent(recent)
+						}
+					}).Style(s.Height(kit.RowDoubleH()), s.Padding(0, 8), s.Gap(12), s.Radius(kit.RadiusM))
+					hovered := ui.NewSignal(false)
+					row.OnHover(hovered.Set)
+					row.Children(func() {
+						icon := kit.Folder
+						if recent.Address != "" {
+							icon = kit.Grid
+						}
+						kit.IconBadge(icon, 32)
+						ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+							kit.Line(recent.Name, kit.Strong)
+							ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
+								ui.DynamicOn(func() *ui.Bitmap { return data().Icons[recent.Instance.Key()] }, func(bmp *ui.Bitmap) {
+									kit.InstanceIcon(bmp, 12)
+								})
+								kit.Line(kit.MetaLine(recent.Instance.Name, recent.Detail), kit.Caption)
+							})
+						})
+						ui.Box().Style(s.Width(kit.W(72)), s.NoShrink(true), s.Align(s.End)).Children(func() {
+							ui.Show(func() bool {
+								d := data()
+								return (hovered.Get() || row.FocusVisible()) && !d.Launching && !d.Running
+							}, func() {
+								kit.QuickAction(false, locales.LaunchGame(), func() {
+									if actions.LaunchRecent != nil {
+										actions.LaunchRecent(recent)
+									}
+								}).Disabled(func() bool { return data().Busy })
+							}, func() {
+								kit.Line(relativePlayTime(recent.Played), kit.Caption).Style(s.TextAlign(s.End))
+							})
 						})
 					})
-					ui.Box(c).Width(kit.W(72)).Shrink(0).AlignItems(ui.End).Children(func() {
-						if (row.Hovered() || row.FocusVisible()) && !data.Launching && !data.Running {
-							kit.QuickAction(c, false, locales.LaunchGame(), func() {
-								if actions.LaunchRecent != nil {
-									actions.LaunchRecent(recent)
-								}
-							}).Disabled(data.Busy)
-						} else {
-							kit.Line(c, relativePlayTime(recent.Played), kit.Caption).TextAlign(ui.End)
-						}
-					})
 				})
-			}
+			})
 		})
 	})
 }
 
-func homeSimpleStatistics(c *ui.Context, data HomeData) {
-	days, _, launches := playSummary(data.Statistics)
-	kit.SectionHeader(c, locales.Last7Days(), func() {
-		kit.Label(c, fmt.Sprintf(locales.Launches(), launches), kit.Caption).SingleLine().Shrink(0)
+func homeSimpleStatistics(data func() HomeData) {
+	c := ui.Current()
+	winSize := c.Size()
+	stats := ui.NewMemo(func() struct {
+		days             [7]float64
+		launches         int
+		total, scalePeak float64
+		label            string
+	} {
+		days, _, launches := playSummary(data().Statistics)
+		var total, peak float64
+		for _, value := range days {
+			total += value
+			peak = max(peak, value)
+		}
+		scalePeak := max(1, math.Ceil(peak/3600/4)) * 4 * 3600
+		return struct {
+			days             [7]float64
+			launches         int
+			total, scalePeak float64
+			label            string
+		}{days: days, launches: launches, total: total, scalePeak: scalePeak, label: fmt.Sprintf("%.0fh", scalePeak/3600)}
 	})
-	total, peak := float64(0), float64(0)
-	for _, value := range days {
-		total += value
-		peak = max(peak, value)
+	kit.SectionHeader(locales.Last7Days(), func() {
+		kit.Label(func() string { return fmt.Sprintf(locales.Launches(), stats.Get().launches) }, kit.Caption).Style(s.SingleLine(true), s.NoShrink(true))
+	})
+	ui.Row().Style(s.Gap(8), s.Align(s.Baseline), s.Margin(4, 0, 16, 0)).Children(func() {
+		kit.Label(func() string { return playDuration(stats.Get().total) }, kit.Heading).Style(s.SingleLine(true), s.NoShrink(true)).ContentTransition(kit.NumberMotion)
+	})
+	height := func() float32 {
+		return max(48, min(72, 48+(winSize.Get().Height-480)*0.1))
 	}
-	ui.Row(c).Gap(8).AlignItems(ui.Baseline).Margin(4, 0, 16, 0).Children(func() {
-		kit.Label(c, playDuration(total), kit.Heading).SingleLine().Shrink(0).ContentTransition(kit.NumberMotion)
-	})
-	_, availableHeight := c.Size()
-	height := 48 + (availableHeight-480)*0.1
-	height = max(48, min(72, height))
-	scalePeak := max(1, math.Ceil(peak/3600/4)) * 4 * 3600
 	today := time.Now()
-	ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Start).Children(func() {
-		label := fmt.Sprintf("%.0fh", scalePeak/3600)
-		ui.Box(c).Width(kit.TextWidth(c, label, kit.Caption)).Height(height).Shrink(0).Children(func() {
-			kit.Label(c, label, kit.Caption).Absolute().Right(0).Top(-kit.LinePx(kit.Caption) / 2).SingleLine()
-			kit.Label(c, "0h", kit.Caption).Absolute().Right(0).Top(height - kit.LinePx(kit.Caption)/2).SingleLine()
+	ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Start)).Children(func() {
+		ui.Box().Style(
+			s.Width(func() s.Length { return s.Px(kit.TextWidth(stats.Get().label, kit.Caption)) }),
+			s.Height(func() s.Length { return s.Px(height()) }),
+			s.NoShrink(true),
+		).Children(func() {
+			kit.Label(func() string { return stats.Get().label }, kit.Caption).Style(
+				s.Position(s.Absolute), s.Right(0), s.Top(-kit.LinePx(kit.Caption)/2), s.SingleLine(true),
+			)
+			kit.Label("0h", kit.Caption).Style(
+				s.Position(s.Absolute), s.Right(0),
+				s.Top(func() s.Length { return s.Px(height() - kit.LinePx(kit.Caption)/2) }),
+				s.SingleLine(true),
+			)
 		})
-		ui.Box(c).Grow(1).MinWidth(0).Children(func() {
-			ui.Box(c).Absolute().Left(0).Right(0).Top(0).Height(1).Background(kit.LineSoft).PassThrough()
-			ui.Box(c).Absolute().Left(0).Right(0).Top(height).Height(1).Background(kit.LineSoft).PassThrough()
-			ui.Row(c).FillWidth().Gap(8).Children(func() {
-				for i, value := range days {
-					c.Key(i)
-					ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(4).AlignItems(ui.Center).Children(func() {
-						kit.ChartBar(c, value, scalePeak, height, i == 6).Tooltip(playDuration(value))
+		ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+			ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Height(1), s.Background(kit.LineSoft)).PassThrough(true)
+			ui.Box().Style(
+				s.Position(s.Absolute), s.Left(0), s.Right(0),
+				s.Top(func() s.Length { return s.Px(height()) }),
+				s.Height(1), s.Background(kit.LineSoft),
+			).PassThrough(true)
+			ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+				for i := range 7 {
+					ui.Column().Key(i).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(4), s.Align(s.Center)).Children(func() {
+						ui.Box().Style(
+							s.Width(s.Fill),
+							s.Height(func() s.Length { return s.Px(height()) }),
+						).Tooltip(func() string { return playDuration(stats.Get().days[i]) }).Children(func() {
+							ui.Box().Style(
+								s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0),
+								s.Height(func() s.Length {
+									v, p := stats.Get().days[i], stats.Get().scalePeak
+									if v > 0 && p > 0 {
+										return s.Px(max(4, height()*float32(v/p)))
+									}
+									return s.Px(2)
+								}),
+								s.Background(func() s.Color {
+									if stats.Get().days[i] > 0 && stats.Get().scalePeak > 0 {
+										if i == 6 {
+											return kit.Accent
+										}
+										return kit.ChartMuted
+									}
+									return kit.LineColor
+								}),
+								ui.Animate(&ui.Transition{Animation: kit.MotionFast, Height: true, Colors: true}),
+								s.Radius(3, 3, 0, 0),
+							)
+						})
 						day := today.AddDate(0, 0, i-6).Weekday()
 						label := []func() string{locales.Sun, locales.Mon, locales.Tue, locales.Wed, locales.Thu, locales.Fri, locales.Sat}[day]
 						color := kit.Muted
 						if i == 6 {
 							label, color = locales.TodayCompact, kit.AccentText
 						}
-						kit.Label(c, label(), kit.Caption).SingleLine().Shrink(0).TextColor(color)
+						kit.Label(label(), kit.Caption).Style(s.SingleLine(true), s.NoShrink(true), s.TextColor(color))
 					})
 				}
 			})

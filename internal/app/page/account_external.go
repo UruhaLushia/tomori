@@ -3,6 +3,7 @@ package page
 import (
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/UruhaLushia/tomori/internal/account"
@@ -11,92 +12,129 @@ import (
 )
 
 func (p *Accounts) clearExternal() {
-	p.externalURL, p.externalName, p.externalPassword, p.externalProfile, p.externalID = "", "", "", "", ""
+	p.init()
+	p.externalURL.Set("")
+	p.externalName.Set("")
+	p.externalPassword.Set("")
+	p.externalProfile.Set("")
+	p.externalID.Set("")
 }
 
 func (p *Accounts) CloseExternal() {
-	if p.addKind == "yggdrasil" {
-		p.addOpen, p.waiting = false, false
+	p.init()
+	if p.addKind.Peek() == "yggdrasil" {
+		p.addOpen.Set(false)
+		p.waiting = false
 		p.clearExternal()
 	}
 }
 
 func (p *Accounts) openExternal(identity account.Account) {
+	p.init()
 	p.clearExternal()
-	p.addKind, p.addOpen, p.waiting = "yggdrasil", true, false
-	p.externalURL, p.externalName, p.externalID = identity.ServerURL, identity.LoginName, identity.ID
+	p.addKind.Set("yggdrasil")
+	p.addOpen.Set(true)
+	p.waiting = false
+	p.externalURL.Set(identity.ServerURL)
+	p.externalName.Set(identity.LoginName)
+	p.externalID.Set(identity.ID)
 }
 
-func (p *Accounts) externalDialog(c *ui.Context, data AccountData, actions AccountActions) {
-	locked := data.Locked || data.Busy
-	if data.ExternalServer.URL == "" {
-		kit.Label(c, locales.AuthenticationServer(), kit.Body).TextColor(kit.Muted)
-		c.Key("external-server")
-		kit.Input(c, &p.externalURL).FillWidth().Height(kit.ControlH()).Label(locales.AuthenticationServerAddress()).Placeholder("https://").Disabled(locked || p.externalID != "").OnSubmit(func() { actions.ExternalInspect(p.externalURL) })
-		if strings.HasPrefix(strings.TrimSpace(p.externalURL), "http:") {
-			kit.ErrorText(c, locales.HttpSendsYourAccountAndPasswordWithoutEncryption()).Wrap()
-		}
-		kit.DialogFooter(c, func() {
-			kit.Primary(c, locales.Connect(), func() { actions.ExternalInspect(p.externalURL) }).Disabled(locked || strings.TrimSpace(p.externalURL) == "")
+func (p *Accounts) externalDialog(data func() AccountData, actions AccountActions) {
+	locked := func() bool { d := data(); return d.Locked || d.Busy }
+	ui.Show(func() bool { return data().ExternalServer.URL == "" }, func() {
+		kit.Label(locales.AuthenticationServer(), kit.Body).Style(s.TextColor(kit.Muted))
+		kit.Input(p.externalURL).Placeholder("https://").OnSubmit(func() { actions.ExternalInspect(p.externalURL.Peek()) }).
+			Key("external-server").Label(locales.AuthenticationServerAddress()).
+			Disabled(func() bool { return locked() || p.externalID.Get() != "" }).
+			Style(s.Width(s.Fill), s.Height(kit.ControlH()))
+		ui.Show(func() bool { return strings.HasPrefix(strings.TrimSpace(p.externalURL.Get()), "http:") }, func() {
+			kit.ErrorText(locales.HttpSendsYourAccountAndPasswordWithoutEncryption()).Style(s.NoWrap(false))
 		})
-	} else {
-		ui.Column(c).FillWidth().Gap(4).Children(func() {
-			kit.Label(c, data.ExternalServer.Name, kit.Body).MaxLines(2).Ellipsis("…").Wrap().Tooltip(data.ExternalServer.Name)
-			kit.Label(c, data.ExternalServer.URL, kit.Body).TextColor(kit.Muted).MaxLines(2).Ellipsis("…").Wrap().Tooltip(data.ExternalServer.URL)
-			if strings.HasPrefix(data.ExternalServer.URL, "http:") {
-				kit.ErrorText(c, locales.HttpSendsYourAccountAndPasswordWithoutEncryption()).Wrap()
-			}
+		kit.DialogFooter(func() {
+			kit.Primary(locales.Connect(), func() { actions.ExternalInspect(p.externalURL.Peek()) }).
+				Disabled(func() bool { return locked() || strings.TrimSpace(p.externalURL.Get()) == "" })
 		})
-		if len(data.ExternalProfiles) > 0 {
-			kit.Label(c, locales.ChooseProfile(), kit.Body).TextColor(kit.Muted)
-			c.Key("external-profile")
-			profile := kit.SelectBase(c, &p.externalProfile)
-			label := locales.ChooseAProfile()
-			for _, item := range data.ExternalProfiles {
-				if item.ID == p.externalProfile {
-					label = item.Name
-					break
+	}, func() {
+		ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+			kit.Label(func() string { return data().ExternalServer.Name }, kit.Body).
+				Style(s.MaxLines(2), s.Ellipsis("…"), s.NoWrap(false)).
+				Tooltip(func() string { return data().ExternalServer.Name })
+			kit.Label(func() string { return data().ExternalServer.URL }, kit.Body).
+				Style(s.TextColor(kit.Muted), s.MaxLines(2), s.Ellipsis("…"), s.NoWrap(false)).
+				Tooltip(func() string { return data().ExternalServer.URL })
+			ui.Show(func() bool { return strings.HasPrefix(data().ExternalServer.URL, "http:") }, func() {
+				kit.ErrorText(locales.HttpSendsYourAccountAndPasswordWithoutEncryption()).Style(s.NoWrap(false))
+			})
+		})
+		ui.Show(func() bool { return len(data().ExternalProfiles) > 0 }, func() {
+			kit.Label(locales.ChooseProfile(), kit.Body).Style(s.TextColor(kit.Muted))
+			profile := kit.SelectBase(p.externalProfile)
+			label := func() string {
+				cur := p.externalProfile.Get()
+				for _, item := range data().ExternalProfiles {
+					if item.ID == cur {
+						return item.Name
+					}
 				}
+				return locales.ChooseAProfile()
 			}
-			kit.MenuButton(c, profile.Trigger.Disabled(locked), label, profile.Open()).FillWidth().Label(locales.ChooseProfile())
+			kit.SelectTrigger(profile.Trigger.Key("external-profile").Disabled(locked), profile.Open).
+				Style(s.Width(s.Fill), s.NoShrink(true)).Role(ui.RoleMenuButton).Label(locales.ChooseProfile()).Value("").Children(func() {
+				kit.Label(label, kit.Body).Style(s.SingleLine(true), s.NoShrink(true)).ContentTransition(kit.ValueMotion)
+			})
 			profile.Popup(func(panel ui.Element) {
-				kit.PopupPanel(c, panel, 280, profile.Trigger)
-				ui.Scroll(c).Scrollbars(false).FillWidth().MaxHeight(240).Children(func() {
-					ui.Column(c).FillWidth().Children(func() {
-						for _, item := range data.ExternalProfiles {
-							c.Key(item.ID)
-							kit.MenuItem(c, profile.Item(item.ID), item.Name)
-						}
+				kit.PopupPanel(panel, 280, profile.Trigger)
+				ui.ScrollView().Scrollbars(false).Style(s.Width(s.Fill), s.MaxHeight(240)).Children(func() {
+					ui.Column().Style(s.Width(s.Fill)).Children(func() {
+						ui.For(func() []account.YggdrasilProfile { return data().ExternalProfiles }, func(item account.YggdrasilProfile) string { return item.ID }, func(item account.YggdrasilProfile) {
+							kit.MenuItem(profile.Item(item.ID).Key(item.ID), item.Name)
+						})
 					})
 				})
 			})
-			kit.DialogFooter(c, func() {
-				kit.Button(c, locales.Back(), func() { actions.ExternalBack(); p.externalProfile = "" }).Disabled(locked)
-				kit.Primary(c, locales.Add(), func() { actions.ExternalSelect(p.externalProfile); p.waiting = true }).Disabled(locked || p.externalProfile == "")
+			kit.DialogFooter(func() {
+				kit.Button(locales.Back(), func() {
+					actions.ExternalBack()
+					p.externalProfile.Set("")
+				}).Disabled(locked)
+				kit.Primary(locales.Add(), func() {
+					actions.ExternalSelect(p.externalProfile.Peek())
+					p.waiting = true
+				}).Disabled(func() bool { return locked() || p.externalProfile.Get() == "" })
 			})
-		} else {
+		}, func() {
 			login := func() {
-				if locked || strings.TrimSpace(p.externalName) == "" || p.externalPassword == "" {
+				name := p.externalName.Peek()
+				password := p.externalPassword.Peek()
+				if ui.Untrack(locked) || strings.TrimSpace(name) == "" || password == "" {
 					return
 				}
-				password := p.externalPassword
-				p.externalPassword = ""
-				actions.ExternalLogin(p.externalName, password)
+				p.externalPassword.Set("")
+				actions.ExternalLogin(name, password)
 				p.waiting = true
 			}
-			ui.Column(c).FillWidth().Gap(8).Children(func() {
-				c.Key("external-login")
-				kit.Input(c, &p.externalName).FillWidth().Height(kit.ControlH()).Label(locales.LoginAccount()).Placeholder(locales.LoginAccount()).Disabled(locked || p.externalID != "")
-				c.Key("external-password")
-				kit.Input(c, &p.externalPassword).Password().FillWidth().Height(kit.ControlH()).Label(locales.Password()).Placeholder(locales.Password()).Disabled(locked).OnSubmit(login)
+			ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+				kit.Input(p.externalName).Placeholder(locales.LoginAccount()).
+					Key("external-login").Label(locales.LoginAccount()).
+					Disabled(func() bool { return locked() || p.externalID.Get() != "" }).
+					Style(s.Width(s.Fill), s.Height(kit.ControlH()))
+				kit.Input(p.externalPassword).Password(true).Placeholder(locales.Password()).OnSubmit(login).
+					Key("external-password").Label(locales.Password()).Disabled(locked).
+					Style(s.Width(s.Fill), s.Height(kit.ControlH()))
 			})
-			kit.DialogFooter(c, func() {
-				kit.Button(c, locales.Back(), actions.ExternalBack).Disabled(locked)
-				kit.Primary(c, locales.SignIn(), login).Disabled(locked || strings.TrimSpace(p.externalName) == "" || p.externalPassword == "")
+			kit.DialogFooter(func() {
+				kit.Button(locales.Back(), actions.ExternalBack).Disabled(locked)
+				kit.Primary(locales.SignIn(), login).Disabled(func() bool {
+					return locked() || strings.TrimSpace(p.externalName.Get()) == "" || p.externalPassword.Get() == ""
+				})
 			})
-		}
-	}
-	if data.Busy {
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() { ui.Spinner(c); kit.Label(c, data.Status, kit.Body).TextColor(kit.Muted).Wrap() })
-	}
+		})
+	})
+	ui.Show(func() bool { return data().Busy }, func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Spinner()
+			kit.Label(func() string { return data().Status }, kit.Body).Style(s.TextColor(kit.Muted), s.NoWrap(false))
+		})
+	})
 }

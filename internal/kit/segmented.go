@@ -1,62 +1,65 @@
 package kit
 
-import "github.com/egoist/mygo/ui"
+import (
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
 
-func SegmentedValues[T comparable](c *ui.Context, value *T, options []SelectOption[T], change func()) ui.Element {
-	type selection struct {
-		model T
-		index int
-		ready bool
-	}
-	host := ui.Box(c).Shrink(1).MinWidth(0).MaxWidthPercent(100)
-	state := ui.Local(host, "segmented-value", func() selection { return selection{} })
-	if !state.ready || state.model != *value {
-		state.model, state.index, state.ready = *value, 0, true
+func SegmentedValues[T comparable](value *ui.Signal[T], options []SelectOption[T], change func()) ui.Element {
+	indexOf := func(v T) int {
 		for i, option := range options {
-			if option.Value == *value {
-				state.index = i
-				break
+			if option.Value == v {
+				return i
 			}
 		}
+		return 0
 	}
+	idx := ui.NewSignal(indexOf(value.Peek()))
 	labels := make([]string, len(options))
 	for i, option := range options {
 		labels[i] = option.Label
 	}
-	return host.Children(func() {
-		Segmented(c, &state.index, labels...).OnChange(func() {
-			*value = options[state.index].Value
-			state.model = *value
-			if change != nil {
-				change()
-			}
-		})
+	ui.Watch(value.Get, func(v, _ T) {
+		if want := indexOf(v); idx.Peek() != want {
+			idx.Set(want)
+		}
+	})
+	group := Segmented(idx, labels...).Style(s.NoShrink(false), s.Shrink(1), s.MinWidth(0), s.MaxWidth(s.Percent(100)))
+	return group.OnChange(func() {
+		if i := idx.Peek(); i >= 0 && i < len(options) && value.Peek() != options[i].Value {
+			value.Set(options[i].Value)
+		}
+		if change != nil {
+			change()
+		}
 	})
 }
 
-func Segmented(c *ui.Context, selected *int, labels ...string) ui.Element {
-	parts := ui.SegmentedBase(c, selected, len(labels))
-	track := parts.Track.Height(ControlH()).Shrink(0).Padding(4).Gap(4).Radius(RadiusM).Background(InsetColor).Border(0, ui.Transparent)
+func Segmented(selected *ui.Signal[int], labels ...string) ui.Element {
+	parts := ui.SegmentedBase(selected)
+	sel := ui.NewSelector(selected)
+	track := parts.Group.Style(
+		s.Height(ControlH()), s.NoShrink(true), s.Padding(4), s.Gap(4),
+		s.Radius(RadiusM), s.Background(InsetColor), s.BorderWidth(0), s.BorderColor(s.Transparent),
+	)
 	track.Children(func() {
 		for i, label := range labels {
-			segment := parts.Segment(i).Height(H(24, Body)).Shrink(0).Padding(0, 10).Radius(RadiusS).AlignItems(ui.Center).Justify(ui.Center)
-			background := ui.Transparent
-			if i == *selected {
-				background = AccentSoft
-			} else if segment.Hovered() || segment.FocusVisible() {
-				background = Hover
-			}
-			ControlMotion(segment).Background(segment.AnimateColor("bg", background, MotionFast)).Border(0, ui.Transparent)
+			segment := ControlMotion(parts.Segment()).Style(
+				s.Height(H(24, Body)), s.NoShrink(true), s.Padding(0, 10), s.Radius(RadiusS),
+				s.Align(s.Center), s.Justify(s.Center),
+				s.Background(s.Transparent), s.BorderWidth(0), s.BorderColor(s.Transparent),
+				s.Hover(s.Background(Hover)),
+				s.FocusVisible(s.Background(Hover)),
+				s.Checked(s.Background(AccentSoft)),
+				ui.Animate(&ui.Transition{Animation: MotionFast, Colors: true, Pose: true, Position: true}),
+			)
 			segment.Children(func() {
-				color := Text
-				if i == *selected {
-					color = AccentText
-				}
-				style := Body
-				if i == *selected {
-					style = Strong
-				}
-				Label(c, label, style).TextColor(segment.AnimateColor("fg", color, MotionFast)).SingleLine()
+				isSelected := func() bool { return sel.Is(i) }
+				Label(label, Body).Style(
+					s.TextColor(Text), s.SingleLine(true),
+					s.When(isSelected, s.TextColor(AccentText), s.FontWeight(s.Weight(weight(Strong)))),
+					ui.Animate(&ui.Transition{Animation: MotionFast, Colors: true}),
+				)
 			})
 		}
 	})

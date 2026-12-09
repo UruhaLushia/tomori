@@ -90,7 +90,10 @@ func (a *app) stopInstance(key string) {
 			op := a.operations[session.token]
 			op.job.data.Status = session.activity.Status
 			op.job.data.Canceling = true
+			a.bump(a.downloadsRev)
 		}
+		a.bump(a.homeRev)
+		a.bump(a.instancesRev)
 	}
 }
 
@@ -119,6 +122,7 @@ func (a *app) launchTarget(id string, target launcher.ServerTarget) {
 	instance, found := a.instanceByKey(id)
 	if !found || !instance.CanLaunch() {
 		a.home.failureKey, a.home.failure, a.home.failureAction = id, locales.InstanceUnavailableCheckItsFilesOrReinstall(), "repair"
+		a.bump(a.homeRev)
 		a.logf("%s", locales.SelectAnInstalledInstanceFirst())
 		return
 	}
@@ -136,6 +140,8 @@ func (a *app) launchTarget(id string, target launcher.ServerTarget) {
 	}
 	session := &gameSession{token: token, cancel: a.operations[token].cancel, name: instance.Name, server: target.Address, content: instance.ContentDirectory(a.cfg.GameForInstance(id).Isolate), activity: page.InstanceActivity{Active: true, Status: a.operations[token].job.data.Status}}
 	a.games[id] = session
+	a.bump(a.homeRev)
+	a.bump(a.instancesRev)
 	list := slices.Clone(a.java)
 	started := time.Now()
 	a.logf(locales.Launch2(), instance.Name)
@@ -154,6 +160,8 @@ func (a *app) launchTarget(id string, target launcher.ServerTarget) {
 				if a.ctx.Err() == nil && a.games[id] == session && !session.activity.Canceling {
 					a.accountError = err.Error()
 					a.home.failureAction = "login"
+					a.bump(a.homeRev)
+					a.bump(a.accountsRev)
 				}
 			})
 			a.finishGame(id, session, fmt.Errorf(locales.AccountAuthenticationFailed(), account.Diagnostic(err)))
@@ -181,6 +189,8 @@ func (a *app) launchTarget(id string, target launcher.ServerTarget) {
 					session.activity.Status = locales.Running() + instance.Name
 					a.gameStarted()
 				}
+				a.bump(a.homeRev)
+				a.bump(a.instancesRev)
 			}
 		})
 		err = process.Wait()
@@ -219,6 +229,8 @@ func (a *app) finishGame(key string, session *gameSession, err error) {
 			a.notifyError(title, err)
 		}
 		a.gameEnded()
+		a.bump(a.homeRev)
+		a.bump(a.instancesRev)
 	})
 	if err != nil && !errors.Is(err, context.Canceled) {
 		a.logSource(session.name, fmt.Sprintf(locales.OperationFailed(), err))
@@ -244,6 +256,9 @@ func (a *app) ensureAccount(ctx context.Context, budget *download.Budget, path s
 	a.win.Update(func() {
 		if a.applyAccountUpdates() {
 			a.saveConfig()
+			a.bump(a.accountsRev)
+			a.bump(a.homeRev)
+			a.bump(a.cfgRev)
 		}
 		for _, entry := range a.cfg.Accounts.Entries {
 			if entry.ID == identity.ID {

@@ -23,6 +23,8 @@ func (a *app) closeMissingResources() {
 	r.data.Missing, r.data.MissingOpen = nil, false
 	r.data.MissingError, r.data.MissingStatus = "", ""
 	r.data.MissingBusy = false
+	a.bump(a.dialogsRev)
+	a.bump(a.instancesRev)
 }
 
 func (a *app) showMissingResources(files []resourcecatalog.MissingFile, version *resourcecatalog.Version, updates []resourcecatalog.ResourceUpdate, policy ...resource.InstallPolicy) {
@@ -38,6 +40,8 @@ func (a *app) showMissingResources(files []resourcecatalog.MissingFile, version 
 		}
 	}
 	r.retryUpdates = slices.Clone(updates)
+	a.bump(a.dialogsRev)
+	a.bump(a.instancesRev)
 }
 
 func (a *app) browseResourceSupplement() {
@@ -62,6 +66,8 @@ func (a *app) supplementResourcePaths(paths []string) {
 	service := a.newService()
 	r.supplementTask, r.data.MissingBusy = token, true
 	r.data.MissingError, r.data.MissingStatus = "", ""
+	a.bump(a.dialogsRev)
+	a.bump(a.instancesRev)
 	a.workers.Go(func() {
 		defer service.Close()
 		count, err := service.SupplementResources(ctx, files, paths)
@@ -80,6 +86,8 @@ func (a *app) supplementResourcePaths(paths []string) {
 			if err != nil && !errors.Is(err, context.Canceled) {
 				r.data.MissingError = err.Error()
 			}
+			a.bump(a.dialogsRev)
+			a.bump(a.instancesRev)
 		})
 		a.finishOperation(token, err)
 	})

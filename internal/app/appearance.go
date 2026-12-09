@@ -47,7 +47,10 @@ func (a *app) zoomPercent() int {
 
 func (a *app) refreshZoomScreen() {
 	area := mygo.Screen.DisplayMatching(a.win.Bounds()).WorkArea
-	a.win.Update(func() { a.zoomWorkArea = area })
+	a.win.Update(func() {
+		a.zoomWorkArea = area
+		a.bump(a.zoomRev)
+	})
 }
 
 func (a *app) maxZoom() int {
@@ -65,10 +68,22 @@ func (a *app) maxZoom() int {
 	return limit
 }
 
-func (a *app) applyZoom(c *ui.Context) {
+func (a *app) applyZoom() {
+	c := ui.Current()
 	if pending := a.zoomPending; pending != nil {
 		if left := pending.deadline.Sub(c.Now()); left > 0 {
-			c.After(left)
+			if a.zoomToastCancel == nil {
+				a.zoomToastCancel = c.After(left, func() {
+					a.zoomToastCancel = nil
+					if a.zoomPending == pending {
+						a.cfg.Appearance.UIZoom = pending.percent
+						a.zoomPending = nil
+						a.saveConfig()
+						a.bump(a.zoomRev)
+					}
+					c.CloseToast("ui-zoom")
+				})
+			}
 		} else {
 			a.zoomPending = nil
 			c.CloseToast("ui-zoom")
@@ -112,23 +127,45 @@ func (a *app) changeZoom(percent int) {
 	if percent == a.zoomPercent() {
 		return
 	}
-	pending := &zoomPreview{percent: percent, deadline: time.Now().Add(10 * time.Second)}
+	if a.zoomToastCancel != nil {
+		a.zoomToastCancel()
+		a.zoomToastCancel = nil
+	}
+	now := time.Now()
+	if a.toastCtx != nil {
+		now = a.toastCtx.Now()
+	}
+	pending := &zoomPreview{percent: percent, deadline: now.Add(10 * time.Second)}
 	a.zoomPending = pending
 	undo := func() {
+		if a.zoomToastCancel != nil {
+			a.zoomToastCancel()
+			a.zoomToastCancel = nil
+		}
 		if a.zoomPending == pending {
 			a.zoomPending = nil
+			a.bump(a.zoomRev)
 		}
 	}
+	confirm := func() {
+		a.zoomToastCancel = nil
+		if a.zoomPending == pending {
+			a.cfg.Appearance.UIZoom = pending.percent
+			a.zoomPending = nil
+			a.saveConfig()
+			a.bump(a.zoomRev)
+		}
+		if a.toastCtx != nil {
+			a.toastCtx.CloseToast("ui-zoom")
+		}
+	}
+	if a.toastCtx != nil {
+		a.zoomToastCancel = a.toastCtx.After(10*time.Second, confirm)
+	}
+	a.bump(a.zoomRev)
 	a.enqueueNotice(ui.Toast{
 		ID: "ui-zoom", Title: fmt.Sprintf(locales.InterfaceScaleChangedTo(), percent),
 		Type: string(kit.FeedbackSuccess), Timeout: -1,
-		Data: kit.ToastConfirmation{Deadline: pending.deadline, OnConfirm: func() {
-			if a.zoomPending == pending {
-				a.cfg.Appearance.UIZoom = pending.percent
-				a.zoomPending = nil
-				a.saveConfig()
-			}
-		}},
 		Action: locales.Undo(), OnAction: undo, OnClose: undo,
 	})
 }
@@ -149,6 +186,8 @@ func (a *app) appearanceChanged() {
 	if mygo.Theme.Source() != source {
 		mygo.Theme.SetSource(source)
 	}
+	a.applyAppearance(mygo.Theme.IsDark())
+	a.navMode.Set(a.cfg.Appearance.Navigation)
 	a.saveConfig()
 }
 
@@ -175,6 +214,7 @@ func (a *app) loadFonts() {
 			a.fontsLoading = false
 			if a.ctx.Err() == nil {
 				a.fonts = names
+				a.bump(a.fontsRev)
 			}
 		})
 	})

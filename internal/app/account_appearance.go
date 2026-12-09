@@ -109,6 +109,7 @@ func (a *app) openAppearance(id string) {
 	s.library, s.skinPath, s.remoteRaw, s.remoteVariant = nil, "", nil, "classic"
 	s.yaw, s.pitch = 0, 0
 	a.pathBusy = true
+	a.bump(a.dialogsRev)
 	a.refreshAppearance()
 }
 
@@ -130,6 +131,7 @@ func (a *app) closeAppearance() {
 		a.closeDirectoryPicker()
 	}
 	a.pathBusy = a.pathDialogsOpen()
+	a.bump(a.dialogsRev)
 }
 
 func (a *app) refreshAppearance() {
@@ -150,6 +152,7 @@ func (a *app) refreshAppearance() {
 	s.data.Loading, s.data.Ready, s.data.Modified, s.data.CanUpload, s.data.Previewing, s.data.ModelAuto = true, false, false, false, false, true
 	s.data.Error, s.data.FileName, s.data.CapeID, s.data.ActiveCape = "", "", "", ""
 	s.data.Preview, s.data.Capes = nil, nil
+	a.bump(a.dialogsRev)
 	budget, proxy, path := a.downloadBudget, a.cfg.Download.Proxy, filepath.Join(a.store.Dir(), fmt.Sprintf("account-%x", sha256.Sum256([]byte(identity.ID))))
 	a.workers.Go(func() {
 		library := a.scanAppearanceSkins(ctx)
@@ -238,6 +241,7 @@ func (a *app) refreshAppearance() {
 				s.data.Error = err.Error()
 			}
 			if !ready {
+				a.bump(a.dialogsRev)
 				return
 			}
 			s.data.Capes, s.data.CapeID, s.data.ActiveCape = profile.Capes, profile.ActiveCape(), profile.ActiveCape()
@@ -253,7 +257,11 @@ func (a *app) refreshAppearance() {
 			}
 			if changed {
 				a.saveConfig()
+				a.bump(a.accountsRev)
+				a.bump(a.homeRev)
+				a.bump(a.cfgRev)
 			}
+			a.bump(a.dialogsRev)
 		})
 	})
 }
@@ -265,6 +273,7 @@ func (a *app) loadAppearanceSkin(paths []string) {
 	}
 	if len(paths) != 1 {
 		s.data.Error = locales.SelectOnePngSkin()
+		a.bump(a.dialogsRev)
 		return
 	}
 	a.renderAppearanceSkin(paths[0])
@@ -300,6 +309,7 @@ func (a *app) renderAppearanceSkin(path string) {
 	s.skinCancel = cancel
 	token, viewID, variant, raw, remoteRaw, remoteVariant, capeRaw, budget := s.skinID, s.request, s.data.Variant, s.raw, s.remoteRaw, s.remoteVariant, s.capeRaw, a.downloadBudget
 	s.data.Busy, s.data.Error = true, ""
+	a.bump(a.dialogsRev)
 	a.workers.Go(func() {
 		defer cancel()
 		var err error
@@ -361,6 +371,7 @@ func (a *app) renderAppearanceSkin(path string) {
 			s.data.Busy = false
 			if err != nil {
 				s.data.Error = err.Error()
+				a.bump(a.dialogsRev)
 				return
 			}
 			s.raw = raw
@@ -385,6 +396,7 @@ func (a *app) renderAppearanceSkin(path string) {
 			info, _ := png.DecodeConfig(bytes.NewReader(raw))
 			s.data.CanUpload = info.Width == 64
 			s.data.Skins = a.appearanceSkinItems()
+			a.bump(a.dialogsRev)
 		})
 	})
 }
@@ -406,6 +418,7 @@ func (a *app) previewAppearanceCape() {
 				s.data.Preview = ui.NewBitmap(rendered)
 			}
 		}
+		a.bump(a.dialogsRev)
 		return
 	}
 	var address string
@@ -422,6 +435,7 @@ func (a *app) previewAppearanceCape() {
 	s.capeCancel = cancel
 	viewID, token, proxy, budget := s.request, s.capeID, a.cfg.Download.Proxy, a.downloadBudget
 	s.data.Previewing = true
+	a.bump(a.dialogsRev)
 	a.workers.Go(func() {
 		defer cancel()
 		client := account.NewClient(proxy, budget)
@@ -448,6 +462,7 @@ func (a *app) previewAppearanceCape() {
 			if err != nil {
 				s.data.Error = err.Error()
 			}
+			a.bump(a.dialogsRev)
 		})
 	})
 }
@@ -461,6 +476,7 @@ func (a *app) rotateAppearance(dx, dy float32) {
 	s.pitch += dy * 0.5
 	if rendered, err := account.RenderSkin(s.raw, s.capeRaw, s.data.Variant, 360, 420, s.yaw, s.pitch); err == nil {
 		s.data.Preview = ui.NewBitmap(rendered)
+		a.bump(a.dialogsRev)
 	}
 }
 
@@ -474,6 +490,7 @@ func (a *app) changeAppearanceModel() {
 	}
 	current, _ := s.profile.ActiveSkin()
 	s.data.Modified = s.local || !strings.EqualFold(current.Variant, s.data.Variant)
+	a.bump(a.dialogsRev)
 }
 
 func (a *app) changeAppearance(mode string) {
@@ -490,6 +507,7 @@ func (a *app) changeAppearance(mode string) {
 		return
 	}
 	s.data.Busy, s.data.Error, s.operation = true, "", operation
+	a.bump(a.dialogsRev)
 	viewID, raw, variant, cape := s.request, s.raw, s.data.Variant, s.data.CapeID
 	budget, proxy, path := a.downloadBudget, a.cfg.Download.Proxy, filepath.Join(a.store.Dir(), fmt.Sprintf("account-%x", sha256.Sum256([]byte(identity.ID))))
 	a.workers.Go(func() {
@@ -516,9 +534,11 @@ func (a *app) changeAppearance(mode string) {
 				if !operationCanceled(err) {
 					s.data.Error = err.Error()
 				}
+				a.bump(a.dialogsRev)
 				return
 			}
 			s.data.ConfirmReset = false
+			a.bump(a.accountsRev)
 			a.refreshAppearance()
 		})
 		a.finishOperation(operation, err)
@@ -536,6 +556,7 @@ func (a *app) saveAppearance(directory string, viewID uint64) {
 	}
 	raw, name, budget := s.raw, s.data.Name+"-skin.png", a.downloadBudget
 	s.data.Busy, s.data.Error, s.operation = true, "", operation
+	a.bump(a.dialogsRev)
 	a.workers.Go(func() {
 		release, err := budget.FilePermit(ctx)
 		if err == nil {
@@ -551,14 +572,19 @@ func (a *app) saveAppearance(directory string, viewID uint64) {
 			if err != nil && !operationCanceled(err) {
 				s.data.Error = err.Error()
 			}
+			a.bump(a.dialogsRev)
 		})
 		a.finishOperation(operation, err)
 	})
 }
 
-func (a *app) appearanceView(c *ui.Context) {
-	if a.appearance.data.Open {
-		a.appearance.data.Fallback = a.avatars[a.appearance.id].bitmap
-	}
-	page.AccountAppearance(c, &a.appearance.data, page.AppearanceActions{Close: a.closeAppearance, Browse: func() { a.openDirectoryPicker(pickerSkin, "") }, OpenFolder: func() { a.openDirectory(appearanceSkinDir()) }, Model: a.changeAppearanceModel, PreviewCape: a.previewAppearanceCape, Rotate: a.rotateAppearance, SelectSkin: a.selectAppearanceSkin, Save: func() { a.openDirectoryPicker(pickerSkinExport, "") }, Upload: func() { a.changeAppearance("skin") }, Reset: func() { a.changeAppearance("reset") }, ApplyCape: func() { a.changeAppearance("cape") }, Drop: a.loadAppearanceSkin})
+func (a *app) appearanceView() {
+	page.AccountAppearance(func() *page.AppearanceData {
+		a.dialogsRev.Get()
+		a.accountsRev.Get()
+		if a.appearance.data.Open {
+			a.appearance.data.Fallback = a.avatars[a.appearance.id].bitmap
+		}
+		return &a.appearance.data
+	}, page.AppearanceActions{Close: a.closeAppearance, Browse: func() { a.openDirectoryPicker(pickerSkin, "") }, OpenFolder: func() { a.openDirectory(appearanceSkinDir()) }, Model: a.changeAppearanceModel, PreviewCape: a.previewAppearanceCape, Rotate: a.rotateAppearance, SelectSkin: a.selectAppearanceSkin, Save: func() { a.openDirectoryPicker(pickerSkinExport, "") }, Upload: func() { a.changeAppearance("skin") }, Reset: func() { a.changeAppearance("reset") }, ApplyCape: func() { a.changeAppearance("cape") }, Drop: a.loadAppearanceSkin})
 }

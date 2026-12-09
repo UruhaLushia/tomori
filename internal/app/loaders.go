@@ -27,6 +27,8 @@ func (a *app) loadLoaderCatalog(state *loaderCatalogState, game, kind string) {
 	state.id++
 	token := state.id
 	state.data = page.LoaderCatalogData{Game: game, Kind: kind, Loading: kind != ""}
+	a.bump(a.instancesRev)
+	a.bump(a.dialogsRev)
 	if kind == "" {
 		return
 	}
@@ -50,6 +52,8 @@ func (a *app) loadLoaderCatalog(state *loaderCatalogState, game, kind string) {
 			} else {
 				state.data.Versions = versions
 			}
+			a.bump(a.instancesRev)
+			a.bump(a.dialogsRev)
 		})
 	})
 }

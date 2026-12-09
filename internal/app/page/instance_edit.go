@@ -3,6 +3,7 @@ package page
 import (
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/UruhaLushia/tomori/internal/kit"
@@ -20,65 +21,82 @@ type InstanceEditActions struct {
 	Save, Close, Browse, Reset func()
 }
 
-func InstanceEdit(c *ui.Context, data *InstanceEditData, actions InstanceEditActions) {
-	c.Key("instance-edit")
-	dialog := kit.Dialog(c, &data.Open, kit.DialogS, func(back, panel ui.Element) {
+func InstanceEdit(data func() *InstanceEditData, actions InstanceEditActions) {
+	var open *ui.Signal[bool]
+	open = dialogOpen(func() bool { return data().Open }, func() {
+		if ui.Untrack(data).Saving {
+			open.Set(true)
+			return
+		}
+		if actions.Close != nil {
+			actions.Close()
+		}
+	})
+	nameSig, _ := bindReader(func() string { return data().Name }, func(v string) { data().Name = v }, nil)
+	syncName := func() { ui.Untrack(data).Name = nameSig.Peek() }
+	save := func() {
+		syncName()
+		if actions.Save != nil {
+			actions.Save()
+		}
+	}
+	savingFn := func() bool { return data().Saving }
+
+	kit.Dialog(open, kit.DialogS, func(_, panel ui.Element) {
+		panel.Key("instance-edit")
 		panel.Children(func() {
-			title, confirm := locales.RenameInstance(), locales.Save()
-			switch data.Mode {
-			case "icon":
-				title = locales.ChangeIcon()
-			case "delete":
-				title, confirm = locales.DeleteInstance(), locales.MoveToTrash()
-			}
-			kit.DialogHeader(c, title, actions.Close).Disabled(data.Saving)
-			switch data.Mode {
-			case "rename":
-				c.Key("instance-name")
-				kit.Input(c, &data.Name).FillWidth().Label(locales.InstanceName()).Disabled(data.Saving).OnSubmit(actions.Save)
-			case "icon":
-				ui.Row(c).FillWidth().Gap(16).AlignItems(ui.Center).Children(func() {
-					kit.InstanceIcon(c, data.Icon, 64)
-					ui.Column(c).Grow(1).MinWidth(0).Gap(8).Children(func() {
-						kit.Label(c, data.Name, kit.Body).MaxLines(1).Ellipsis("…")
-						ui.Row(c).Gap(8).Children(func() {
-							kit.Button(c, locales.ChooseImage(), actions.Browse).Disabled(data.Saving)
-							kit.Button(c, locales.Restore(), actions.Reset).Disabled(data.Saving)
+			ui.DynamicOn(func() string { return data().Mode }, func(mode string) {
+				title, confirm := locales.RenameInstance(), locales.Save()
+				switch mode {
+				case "icon":
+					title = locales.ChangeIcon()
+				case "delete":
+					title, confirm = locales.DeleteInstance(), locales.MoveToTrash()
+				}
+				kit.DialogHeader(title, actions.Close).Disabled(savingFn)
+				switch mode {
+				case "rename":
+					kit.Input(nameSig).OnChange(syncName).OnSubmit(save).Key("instance-name").Style(s.Width(s.Fill)).Label(locales.InstanceName()).Disabled(savingFn)
+				case "icon":
+					ui.Row().Style(s.Width(s.Fill), s.Gap(16), s.Align(s.Center)).Children(func() {
+						ui.DynamicOn(func() *ui.Bitmap { return data().Icon }, func(icon *ui.Bitmap) {
+							kit.InstanceIcon(icon, 64)
+						})
+						ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(8)).Children(func() {
+							kit.Line(func() string { return data().Name }, kit.Body)
+							ui.Row().Style(s.Gap(8)).Children(func() {
+								kit.Button(locales.ChooseImage(), actions.Browse).Disabled(savingFn)
+								kit.Button(locales.Restore(), actions.Reset).Disabled(savingFn)
+							})
 						})
 					})
+				default:
+					kit.Label(func() string { return data().Name }, kit.Body).Style(s.MaxLines(2), s.NoWrap(false))
+					kit.Label(locales.InstanceFilesWillBeMovedToTheTrashSharedAssetsAndLibrariesWillBeKept(), kit.Body).Style(s.NoWrap(false), s.TextColor(kit.Muted))
+				}
+				if mode != "icon" {
+					kit.Label(func() string { return data().Path }, kit.Body).Style(s.TextColor(kit.Muted), s.NoWrap(false), s.MaxLines(3))
+				}
+				ui.Show(func() bool { return data().Notice != "" }, func() {
+					kit.Label(func() string { return data().Notice }, kit.Body).Style(s.TextColor(kit.Muted), s.NoWrap(false))
 				})
-			default:
-				kit.Label(c, data.Name, kit.Body).MaxLines(2).Wrap()
-				kit.Label(c, locales.InstanceFilesWillBeMovedToTheTrashSharedAssetsAndLibrariesWillBeKept(), kit.Body).Wrap().TextColor(kit.Muted)
-			}
-			if data.Mode != "icon" {
-				kit.Label(c, data.Path, kit.Body).TextColor(kit.Muted).Wrap().MaxLines(3)
-			}
-			if data.Notice != "" {
-				kit.Label(c, data.Notice, kit.Body).TextColor(kit.Muted).Wrap()
-			}
-			if data.Error != "" {
-				kit.ErrorText(c, data.Error)
-			}
-			kit.DialogFooter(c, func() {
-				if data.Saving {
-					ui.Spinner(c)
-				}
-				ui.Spacer(c)
-				disabled := data.Saving || data.Mode == "rename" && strings.TrimSpace(data.Name) == "" || data.Mode == "icon" && !data.Changed
-				if data.Mode == "delete" {
-					kit.Danger(c, confirm, actions.Save).Disabled(disabled)
-				} else {
-					kit.Primary(c, confirm, actions.Save).Disabled(disabled)
-				}
+				ui.Show(func() bool { return data().Error != "" }, func() {
+					kit.ErrorText(func() string { return data().Error })
+				})
+				kit.DialogFooter(func() {
+					ui.Show(savingFn, func() { ui.Spinner() })
+					ui.Spacer()
+					disabledFn := func() bool {
+						d := data()
+						return d.Saving || mode == "rename" && strings.TrimSpace(nameSig.Get()) == "" || mode == "icon" && !d.Changed
+					}
+					if mode == "delete" {
+						kit.Danger(confirm, save).Disabled(disabledFn)
+					} else {
+						kit.Primary(confirm, save).Disabled(disabledFn)
+					}
+				})
 			})
 		})
 	})
-	if dialog.Dismissed() {
-		if data.Saving {
-			data.Open = true
-		} else {
-			actions.Close()
-		}
-	}
 }

@@ -12,12 +12,10 @@ import (
 	"github.com/UruhaLushia/tomori/internal/modpack"
 	"github.com/UruhaLushia/tomori/internal/packcatalog"
 	"github.com/UruhaLushia/tomori/locales"
-	"github.com/egoist/mygo/ui"
 )
 
 type packAssociateState struct {
 	data               page.PackAssociateData
-	view               page.PackAssociate
 	request, operation uint64
 	cancel             context.CancelFunc
 	version            packcatalog.Version
@@ -39,6 +37,7 @@ func (a *app) openPackAssociate(key string) {
 	a.closePackAssociate()
 	a.packAssociate.data = page.PackAssociateData{Open: true, Key: key, Name: instance.Name}
 	a.pathBusy = true
+	a.bump(a.dialogsRev)
 }
 
 func (a *app) closePackAssociate() {
@@ -53,12 +52,12 @@ func (a *app) closePackAssociate() {
 	s.request++
 	s.operation = 0
 	s.data = page.PackAssociateData{}
-	s.view = page.PackAssociate{}
 	s.version, s.preview, s.archive = packcatalog.Version{}, nil, modpack.ArchiveIdentity{}
 	if a.directoryPicker.data.Open && a.directoryPicker.kind == pickerPackAssociate {
 		a.closeDirectoryPicker()
 	}
 	a.pathBusy = a.pathDialogsOpen()
+	a.bump(a.dialogsRev)
 }
 
 func (a *app) changePackAssociation() {
@@ -71,11 +70,11 @@ func (a *app) changePackAssociation() {
 		s.cancel = nil
 	}
 	s.request++
-	s.view = page.PackAssociate{}
 	s.data.Selected, s.data.Path, s.data.Error = "", "", ""
 	s.data.Versions, s.data.Info = nil, modpack.Info{}
 	s.data.Confirmed, s.data.Loading = false, false
 	s.version, s.preview, s.archive = packcatalog.Version{}, nil, modpack.ArchiveIdentity{}
+	a.bump(a.dialogsRev)
 }
 
 func (a *app) readPackReference() {
@@ -85,6 +84,7 @@ func (a *app) readPackReference() {
 	}
 	a.changePackAssociation()
 	s.data.Loading = true
+	a.bump(a.dialogsRev)
 	id, link := s.request, s.data.URL
 	ctx, cancel := context.WithTimeout(a.ctx, 45*time.Second)
 	s.cancel = cancel
@@ -102,9 +102,11 @@ func (a *app) readPackReference() {
 				if !operationCanceled(err) {
 					s.data.Error = err.Error()
 				}
+				a.bump(a.dialogsRev)
 				return
 			}
 			s.data.Versions = versions
+			a.bump(a.dialogsRev)
 			a.choosePackReference(v)
 		})
 	})
@@ -121,6 +123,7 @@ func (a *app) choosePackReference(v packcatalog.Version) {
 	s.data.Selected, s.data.Path, s.data.Error = v.ID, "", ""
 	s.data.Info, s.preview, s.archive = modpack.Info{}, nil, modpack.ArchiveIdentity{}
 	s.data.Confirmed = false
+	a.bump(a.dialogsRev)
 	if v.URL != "" {
 		a.inspectAssociation("")
 	}
@@ -140,6 +143,7 @@ func (a *app) inspectAssociation(path string) {
 	s.data.Error, s.data.Info = "", modpack.Info{}
 	s.preview, s.archive = nil, modpack.ArchiveIdentity{}
 	s.data.Path = path
+	a.bump(a.dialogsRev)
 	ctx, cancel := context.WithTimeout(a.ctx, 45*time.Second)
 	s.cancel = cancel
 	service := a.newService()
@@ -164,10 +168,12 @@ func (a *app) inspectAssociation(path string) {
 				if !operationCanceled(err) {
 					s.data.Error = err.Error()
 				}
+				a.bump(a.dialogsRev)
 				return
 			}
 			s.preview, s.archive = &preview, identity
 			s.data.Info = preview.Info
+			a.bump(a.dialogsRev)
 		})
 	})
 }
@@ -181,6 +187,7 @@ func (a *app) associatePack() {
 	instance, ok := a.instanceByKey(d.Key)
 	if !ok {
 		d.Error = locales.InstanceDirectoryChangedRefreshAndTryAgain()
+		a.bump(a.dialogsRev)
 		return
 	}
 	request := launcher.PackAssociation{Version: s.version, Path: d.Path, Archive: s.archive, Preview: s.preview, Confirmed: d.Confirmed, Optional: d.Optional}
@@ -191,6 +198,7 @@ func (a *app) associatePack() {
 	s.operation = token
 	id := s.request
 	d.Busy, d.Error, d.Status = true, "", locales.ReadingModpack()
+	a.bump(a.dialogsRev)
 	service := a.newService()
 	progress := a.progressHandler(token)
 	a.workers.Go(func() {
@@ -208,6 +216,7 @@ func (a *app) associatePack() {
 				a.operations[token].visible = p.Stage == "packfiles"
 				if s.request == id && s.data.Open {
 					s.data.Status = label
+					a.bump(a.dialogsRev)
 				}
 			})
 		})
@@ -221,21 +230,26 @@ func (a *app) associatePack() {
 					if !operationCanceled(err) {
 						s.data.Error = err.Error()
 					}
+					a.bump(a.dialogsRev)
 				} else {
 					a.closePackAssociate()
 				}
 			}
 			if err == nil {
 				a.scanInstalled()
+				a.bump(a.instancesRev)
 			}
 		})
 		a.finishOperation(token, err)
 	})
 }
 
-func (a *app) packAssociateView(c *ui.Context) {
+func (a *app) packAssociateView() {
 	s := &a.packAssociate
-	s.view.View(c, &s.data, page.PackAssociateActions{Close: a.closePackAssociate, Read: a.readPackReference, Changed: a.changePackAssociation, Choose: a.choosePackReference, Save: a.associatePack, Browse: func() {
+	page.PackAssociate(func() *page.PackAssociateData {
+		a.dialogsRev.Get()
+		return &s.data
+	}, page.PackAssociateActions{Close: a.closePackAssociate, Read: a.readPackReference, Changed: a.changePackAssociation, Choose: a.choosePackReference, Save: a.associatePack, Browse: func() {
 		if s.data.Open && !s.data.Busy && !s.data.Loading && s.version.ID != "" {
 			path := ""
 			if s.data.Path != "" {

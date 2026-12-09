@@ -60,6 +60,8 @@ func (a *app) assessSpace(state *spaceAssessment, key string, assess func(contex
 			if err != nil {
 				state.data.Error = err.Error()
 			}
+			a.bump(a.instancesRev)
+			a.bump(a.dialogsRev)
 		})
 	})
 }
@@ -68,6 +70,8 @@ func (a *app) assessInstall(id, directory string, kind modpack.Loader) page.Spac
 	if id == "" {
 		if a.installSpace.key != "" {
 			a.installSpace.close()
+			a.bump(a.instancesRev)
+			a.bump(a.dialogsRev)
 		}
 		return a.installSpace.data
 	}
@@ -79,6 +83,8 @@ func (a *app) assessInstall(id, directory string, kind modpack.Loader) page.Spac
 	a.assessSpace(&a.installSpace, key, func(ctx context.Context, service *launcher.Service) (storage.Report, error) {
 		return service.AssessInstall(ctx, directory, summary, kind)
 	})
+	a.bump(a.instancesRev)
+	a.bump(a.dialogsRev)
 	return a.installSpace.data
 }
 
@@ -116,6 +122,8 @@ func (a *app) assessPackSpace() {
 		}
 		return service.AssessPackImport(ctx, directory, info, optional)
 	})
+	a.bump(a.instancesRev)
+	a.bump(a.dialogsRev)
 }
 
 func (a *app) assessResourceSpace(key string, items []resourcecatalog.ResourceUpdate) page.SpaceData {

@@ -3,10 +3,12 @@ package page
 import (
 	"path/filepath"
 
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
 	"github.com/UruhaLushia/tomori/internal/instancecontent"
 	"github.com/UruhaLushia/tomori/internal/kit"
 	"github.com/UruhaLushia/tomori/locales"
-	"github.com/egoist/mygo/ui"
 )
 
 type screenshotOption struct {
@@ -31,39 +33,41 @@ func screenshotAction(file instancecontent.File, mode string, actions InstancesA
 	}
 }
 
-func screenshotContext(c *ui.Context, element ui.Element, file instancecontent.File, locked bool, actions InstancesActions) {
-	services := c.Services()
-	kit.ContextMenu(c, element, func(menu *kit.ContextActions) {
-		menu.Item(c, "preview", locales.Preview(), false, func() { actions.Preview(file.Path) })
-		for _, option := range screenshotOptions(locked) {
+func screenshotContext(element ui.Element, file instancecontent.File, locked func() bool, actions InstancesActions) {
+	c := ui.Current()
+	kit.ContextMenu(element, func(menu *kit.ContextActions) {
+		isLocked := ui.Untrack(locked)
+		menu.Item("preview", locales.Preview(), false, func() { actions.Preview(file.Path) })
+		for _, option := range screenshotOptions(isLocked) {
 			if option.id == "delete" {
-				menu.Separator(c)
+				menu.Separator()
 			}
-			menu.Item(c, option.id, option.label, option.disabled, func() { screenshotAction(file, option.id, actions, services.WriteClipboard) })
+			menu.Item(option.id, option.label, option.disabled, func() { screenshotAction(file, option.id, actions, c.WriteClipboard) })
 		}
 	})
 }
 
-func screenshotMenu(c *ui.Context, file instancecontent.File, locked bool, actions InstancesActions) {
-	c.Key("screenshot-menu")
-	holder := ui.Row(c).Shrink(0)
-	value := ui.Local(holder, "action", func() string { return "" })
-	services := c.Services()
-	holder.Children(func() {
-		menu := kit.SelectBase(c, value)
-		kit.MenuButton(c, menu.Trigger, locales.Manage(), menu.Open()).Label(locales.ScreenshotActions()).OnChange(func() {
-			mode := *value
-			*value = ""
-			screenshotAction(file, mode, actions, services.WriteClipboard)
+func screenshotMenu(fileFn func() instancecontent.File, locked func() bool, actions InstancesActions) {
+	c := ui.Current()
+	value := ui.NewSignal("")
+	ui.Row().Key("screenshot-menu").Style(s.NoShrink(true)).Children(func() {
+		menu := kit.SelectBase(value)
+		kit.MenuButton(menu.Trigger, locales.Manage(), menu.Open).Label(locales.ScreenshotActions()).OnChange(func() {
+			mode := value.Peek()
+			value.Set("")
+			if mode == "" {
+				return
+			}
+			screenshotAction(ui.Untrack(fileFn), mode, actions, c.WriteClipboard)
 		})
 		menu.Popup(func(panel ui.Element) {
-			kit.PopupPanel(c, panel, 168, menu.Trigger).Role(ui.RoleMenu)
-			for _, option := range screenshotOptions(locked) {
+			kit.PopupPanel(panel, 168, menu.Trigger).Role(ui.RoleMenu)
+			isLocked := ui.Untrack(locked)
+			for _, option := range screenshotOptions(isLocked) {
 				if option.id == "delete" {
-					kit.Divider(c)
+					kit.Divider()
 				}
-				c.Key(option.id)
-				kit.MenuItem(c, menu.Item(option.id).Disabled(option.disabled), option.label)
+				kit.MenuItem(menu.Item(option.id).Disabled(option.disabled), option.label).Key(option.id)
 			}
 		})
 	})

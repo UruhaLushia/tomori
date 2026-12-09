@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/egoist/mygo/ui"
-
 	"github.com/UruhaLushia/tomori/internal/app/page"
 	"github.com/UruhaLushia/tomori/internal/config"
 	"github.com/UruhaLushia/tomori/internal/launcher"
@@ -30,6 +28,7 @@ func (a *app) openInstanceCopy(key string) {
 	a.instanceCopy.request++
 	a.instanceCopy.data = page.InstanceCopyData{Open: true, Key: key, Source: instance.Name, Settings: true, Request: launcher.InstanceCopy{Name: fmt.Sprintf(locales.Copy2(), instance.Name), Directory: config.DefaultGameDirectory()}}
 	a.pathBusy = true
+	a.bump(a.dialogsRev)
 }
 
 func (a *app) closeInstanceCopy() {
@@ -41,6 +40,7 @@ func (a *app) closeInstanceCopy() {
 	s.operation = 0
 	s.data = page.InstanceCopyData{}
 	a.pathBusy = a.pathDialogsOpen()
+	a.bump(a.dialogsRev)
 }
 
 func (a *app) copyInstance() {
@@ -51,6 +51,7 @@ func (a *app) copyInstance() {
 	instance, ok := a.instanceByKey(s.data.Key)
 	if !ok {
 		s.data.Error = locales.InstanceDirectoryChangedRefreshAndTryAgain()
+		a.bump(a.dialogsRev)
 		return
 	}
 	request, viewID := s.data.Request, s.request
@@ -60,6 +61,7 @@ func (a *app) copyInstance() {
 	}
 	service := a.newService()
 	s.data.Busy, s.data.Error, s.operation = true, "", token
+	a.bump(a.dialogsRev)
 	settings, hasSettings := a.cfg.Instances[instance.Key()]
 	hasSettings = hasSettings && s.data.Settings
 	selected := a.currentVersion()
@@ -72,6 +74,7 @@ func (a *app) copyInstance() {
 				}
 				d := &a.instanceCopy.data
 				d.Bytes, d.TotalBytes, d.Files, d.TotalFiles = p.Done, p.Total, p.FilesDone, p.Files
+				a.bump(a.dialogsRev)
 			})
 		})
 		a.win.Update(func() {
@@ -84,6 +87,7 @@ func (a *app) copyInstance() {
 				if err != nil && !errors.Is(err, context.Canceled) {
 					a.instanceCopy.data.Error = err.Error()
 				}
+				a.bump(a.dialogsRev)
 			}
 			if err != nil {
 				return
@@ -98,6 +102,9 @@ func (a *app) copyInstance() {
 				a.cfg.Directories.SelectedInstance = copy.Key()
 			}
 			a.saveConfig()
+			a.bump(a.cfgRev)
+			a.bump(a.instancesRev)
+			a.bump(a.homeRev)
 			if current {
 				a.closeInstanceCopy()
 			}
@@ -107,7 +114,11 @@ func (a *app) copyInstance() {
 	})
 }
 
-func (a *app) instanceCopyView(c *ui.Context) {
-	a.instanceCopy.data.Directories = a.installDirectories()
-	page.InstanceCopy(c, &a.instanceCopy.data, a.copyInstance, a.closeInstanceCopy)
+func (a *app) instanceCopyView() {
+	page.InstanceCopy(func() *page.InstanceCopyData {
+		a.dialogsRev.Get()
+		a.cfgRev.Get()
+		a.instanceCopy.data.Directories = a.installDirectories()
+		return &a.instanceCopy.data
+	}, a.copyInstance, a.closeInstanceCopy)
 }

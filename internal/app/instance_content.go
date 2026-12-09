@@ -36,6 +36,7 @@ func (a *app) resetInstanceContent() {
 	}
 	s.request++
 	s.data = page.InstanceContentData{}
+	a.bump(a.instancesRev)
 }
 
 func (a *app) inspectInstance(instance minecraft.Instance, refresh bool) {
@@ -57,6 +58,7 @@ func (a *app) inspectInstance(instance minecraft.Instance, refresh bool) {
 		a.closeResources()
 	}
 	s.data.Loading, s.data.Error = true, ""
+	a.bump(a.instancesRev)
 	a.workers.Go(func() {
 		defer cancel()
 		summary, err := instancecontent.Scan(ctx, root)
@@ -72,6 +74,7 @@ func (a *app) inspectInstance(instance minecraft.Instance, refresh bool) {
 			if err != nil {
 				s.data.Error = err.Error()
 			}
+			a.bump(a.instancesRev)
 		})
 	})
 }

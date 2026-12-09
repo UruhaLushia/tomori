@@ -48,6 +48,7 @@ const (
 
 type directoryPicker struct {
 	data               page.DirectoryPickerData
+	rev                *ui.Signal[uint64]
 	kind               directoryPickerKind
 	request            uint64
 	cancel             context.CancelFunc
@@ -208,8 +209,20 @@ func (a *app) openDirectoryPicker(kind directoryPickerKind, path string) {
 	p.win.OnClosed(func() {
 		p.win, p.closing = nil, false
 		a.resetDirectoryPicker()
-		a.win.Invalidate()
+		notify := func() {
+			a.bump(a.dialogsRev)
+			a.bump(a.cfgRev)
+			a.bump(a.javaRev)
+			a.bump(a.instancesRev)
+		}
+		if a.win != nil {
+			a.win.Update(notify)
+			return
+		}
+		notify()
 	})
+	a.bump(a.directoryPicker.rev)
+	a.bump(a.dialogsRev)
 	a.readPickerDirectory(path, true, -1)
 }
 
@@ -255,6 +268,7 @@ func (a *app) readPickerDirectory(path string, initial bool, position int) {
 	p := &a.directoryPicker
 	ctx, token := a.pickerContext()
 	p.data.Loading, p.data.Error = true, ""
+	a.bump(a.directoryPicker.rev)
 	locations := p.data.Locations
 	files, extensions := p.data.Files, append([]string(nil), p.data.Extensions...)
 	names := slices.Clone(p.data.FileNames)
@@ -277,6 +291,7 @@ func (a *app) readPickerDirectory(path string, initial bool, position int) {
 			data.Loading, data.Locations = false, locations
 			if err != nil {
 				data.Error = err.Error()
+				a.bump(a.directoryPicker.rev)
 				return
 			}
 			data.Current, data.Directories = current, entries
@@ -294,6 +309,7 @@ func (a *app) readPickerDirectory(path string, initial bool, position int) {
 			} else if !initial {
 				data.Path = current
 			}
+			a.bump(a.directoryPicker.rev)
 		})
 	})
 }
@@ -327,9 +343,13 @@ func (a *app) resetDirectoryPicker() {
 	p.data.Open, p.data.Loading, p.data.Saving = false, false, false
 	p.data.Directories, p.data.SelectedFiles = nil, nil
 	p.history = nil
-	a.pages.directoryPicker = page.DirectoryPicker{}
+	a.bump(a.directoryPicker.rev)
 	if wasOpen {
 		a.pathBusy = a.pathDialogsOpen()
+		a.bump(a.dialogsRev)
+		a.bump(a.cfgRev)
+		a.bump(a.javaRev)
+		a.bump(a.instancesRev)
 	}
 }
 
@@ -340,11 +360,13 @@ func (a *app) createPickerDirectory(name string) {
 	}
 	if err := fsutil.ValidateID(name); err != nil {
 		p.data.Error = locales.InvalidFolderName()
+		a.bump(a.directoryPicker.rev)
 		return
 	}
 	path := filepath.Join(p.data.Current, name)
 	ctx, token := a.pickerContext()
 	p.data.Saving, p.data.Error = true, ""
+	a.bump(a.directoryPicker.rev)
 	win := p.win
 	a.workers.Go(func() {
 		err := ctx.Err()
@@ -358,6 +380,7 @@ func (a *app) createPickerDirectory(name string) {
 			a.directoryPicker.data.Saving = false
 			if err != nil {
 				a.directoryPicker.data.Error = err.Error()
+				a.bump(a.directoryPicker.rev)
 				return
 			}
 			a.browseDirectory(path)
@@ -387,15 +410,18 @@ func (a *app) confirmDirectoryPicker() {
 		}
 		if len(paths) == 0 {
 			p.data.Error = locales.SelectFiles()
+			a.bump(a.directoryPicker.rev)
 			return
 		}
 		if (kind == pickerModpack || kind == pickerPackUpdate || kind == pickerPackAssociate) && len(paths) != 1 {
 			p.data.Error = locales.SelectOneModpack()
+			a.bump(a.directoryPicker.rev)
 			return
 		}
 		if kind == pickerJava || kind == pickerJavaAdd || kind == pickerInstanceJava {
 			if len(paths) != 1 {
 				p.data.Error = locales.SelectOneJavaExecutable()
+				a.bump(a.directoryPicker.rev)
 				return
 			}
 			a.confirmJavaFile(ctx, token, pickerPath(paths[0], p.data.Current))
@@ -404,6 +430,7 @@ func (a *app) confirmDirectoryPicker() {
 		if kind == pickerInstanceIcon {
 			if len(paths) != 1 {
 				p.data.Error = locales.ChooseOneImage()
+				a.bump(a.directoryPicker.rev)
 				return
 			}
 			a.confirmInstanceIcon(ctx, token, pickerPath(paths[0], p.data.Current))
@@ -411,10 +438,12 @@ func (a *app) confirmDirectoryPicker() {
 		}
 		if kind == pickerWorldFile && len(paths) != 1 {
 			p.data.Error = locales.ChooseOneWorldFolderOrZipFile()
+			a.bump(a.directoryPicker.rev)
 			return
 		}
 		if kind == pickerSkin && len(paths) != 1 {
 			p.data.Error = locales.SelectOnePngSkin()
+			a.bump(a.directoryPicker.rev)
 			return
 		}
 		resourceRequest := p.resourceRequest
@@ -452,11 +481,13 @@ func (a *app) confirmDirectoryPicker() {
 				a.importResourcePaths(paths)
 			}
 		}
+		a.bump(a.dialogsRev)
 		return
 	}
 	path = pickerPath(path, p.data.Current)
 	resourceView := p.resourceView
 	p.data.Saving, p.data.Error = true, ""
+	a.bump(a.directoryPicker.rev)
 	win := p.win
 	a.workers.Go(func() {
 		resolved, err := selectedDirectory(ctx, path)
@@ -489,13 +520,16 @@ func (a *app) confirmDirectoryPicker() {
 			}
 			if err != nil {
 				p.data.Error = err.Error()
+				a.bump(a.directoryPicker.rev)
 				return
 			}
 			if kind == pickerCache {
 				a.saveConfig()
 			}
-			a.win.Invalidate()
 			a.closeDirectoryPicker()
+			a.bump(a.dialogsRev)
+			a.bump(a.cfgRev)
+			a.bump(a.instancesRev)
 			if kind == pickerShortcut {
 				a.createInstanceShortcut(instanceKey, resolved)
 			}
@@ -537,10 +571,13 @@ func checkCacheDirectory(path string) error {
 	return err
 }
 
-func (a *app) directoryPickerView(c *ui.Context) {
-	a.applyAppearance(c.Theme().Dark)
-	c.SetTheme(kit.Theme())
-	a.pages.directoryPicker.View(c, &a.directoryPicker.data, page.DirectoryPickerActions{
+func (a *app) directoryPickerView() {
+	c := ui.Current()
+	ui.Effect(func() { c.SetTheme(kit.Theme()) })
+	a.pages.directoryPicker.View(func() *page.DirectoryPickerData {
+		a.directoryPicker.rev.Get()
+		return &a.directoryPicker.data
+	}, page.DirectoryPickerActions{
 		Navigate: a.browseDirectory, Create: a.createPickerDirectory,
 		Confirm: a.confirmDirectoryPicker, Cancel: a.closeDirectoryPicker,
 		Back: func() { a.movePickerHistory(-1) }, Forward: func() { a.movePickerHistory(1) },

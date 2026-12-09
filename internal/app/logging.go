@@ -53,6 +53,7 @@ func shortLogText(text string) string {
 func (a *app) appendLog(line page.LogLine) {
 	appendBoundedLog(&a.logs, &a.logStart, line)
 	a.logRevision++
+	a.bump(a.logsRev)
 }
 
 func appendBoundedLog(lines *[]page.LogLine, start *int, line page.LogLine) {
@@ -78,23 +79,36 @@ func (a *app) queueLog(line page.LogLine) bool {
 
 func (a *app) flushLogs() {
 	a.logQueueMu.Lock()
-	defer a.logQueueMu.Unlock()
+	n := len(a.logPending)
 	for i := range a.logPending {
-		a.appendLog(a.logPending[(a.logPendingStart+i)%len(a.logPending)])
+		appendBoundedLog(&a.logs, &a.logStart, a.logPending[(a.logPendingStart+i)%len(a.logPending)])
+	}
+	if n > 0 {
+		a.logRevision += uint64(n)
 	}
 	clear(a.logPending)
 	a.logPending = a.logPending[:0]
 	a.logPendingStart, a.logScheduled = 0, false
+	a.logQueueMu.Unlock()
+	if n > 0 {
+		a.bump(a.logsRev)
+	}
 }
 
 func (a *app) clearLogs() {
-	a.logs, a.logStart = nil, 0
-	a.logRevision++
 	a.logQueueMu.Lock()
+	changed := len(a.logs) > 0 || len(a.logPending) > 0
+	a.logs, a.logStart = nil, 0
+	if changed {
+		a.logRevision++
+	}
 	clear(a.logPending)
 	a.logPending = a.logPending[:0]
 	a.logPendingStart = 0
 	a.logQueueMu.Unlock()
+	if changed {
+		a.bump(a.logsRev)
+	}
 }
 
 func (a *app) startLogUpdates() {
@@ -142,6 +156,8 @@ func (a *app) logLimitChanged() {
 	a.logStore.SetLimit(int64(a.cfg.Logging.MaxMiB) << 20)
 	a.logLimitError = ""
 	a.saveConfig()
+	a.bump(a.logsRev)
+	a.bump(a.cfgRev)
 	a.workers.Go(a.pruneLogs)
 }
 
@@ -150,6 +166,7 @@ func (a *app) pruneLogs() {
 		a.win.Update(func() {
 			if a.ctx.Err() == nil {
 				a.logLimitError = locales.FailedToPruneLogs() + err.Error()
+				a.bump(a.logsRev)
 			}
 		})
 	}

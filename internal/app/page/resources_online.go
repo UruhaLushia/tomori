@@ -5,114 +5,191 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/UruhaLushia/tomori/internal/kit"
 	"github.com/UruhaLushia/tomori/internal/resource"
 	"github.com/UruhaLushia/tomori/internal/resourcecatalog"
 	"github.com/UruhaLushia/tomori/locales"
-	"github.com/egoist/mygo/i18n"
 )
 
-func (p *Resources) online(c *ui.Context, data *ResourcesData, actions ResourcesActions) {
-	if data.Project != nil {
-		p.versions(c, data, actions)
-		return
-	}
-	p.onlineFullPage(c, data, actions)
+func (p *Resources) online(data func() *ResourcesData, actions ResourcesActions) {
+	ui.Show(func() bool { return data().Project != nil }, func() {
+		p.versionsFullPage(data, actions)
+	}, func() {
+		p.onlineFullPage(data, actions)
+	})
 }
 
-func (p *Resources) onlineFullPage(c *ui.Context, data *ResourcesData, actions ResourcesActions) {
-	kit.Toolbar(c, func() {
-		sources := []kit.SelectOption[resourcecatalog.Source]{{Value: resourcecatalog.CurseForge, Label: "CurseForge"}}
-		if data.Kind != resource.World {
-			sources = append(sources, kit.SelectOption[resourcecatalog.Source]{Value: resourcecatalog.Modrinth, Label: "Modrinth"})
+func (p *Resources) onlineFullPage(data func() *ResourcesData, actions ResourcesActions) {
+	sourceSig, commitSource := bindReader(func() resourcecatalog.Source {
+		d := data()
+		if d.Source != resourcecatalog.CurseForge && d.Kind == resource.World {
+			return resourcecatalog.CurseForge
 		}
-		if data.Source != resourcecatalog.CurseForge && data.Kind == resource.World {
-			data.Source = resourcecatalog.CurseForge
+		return d.Source
+	}, func(v resourcecatalog.Source) { data().Source = v }, func() {
+		if actions.SourceChanged != nil {
+			actions.SourceChanged(p.query.Peek())
 		}
-		kit.FilterSelect(c, &data.Source, locales.Source3()+" · "+data.Source.Label(), sources, 170, func() { actions.SourceChanged(p.query) }).Label(locales.Source())
-		p.categoryFilter(c, data, actions)
-		p.compatibilityFilter(c, data, actions)
-		ui.Spacer(c)
-		kit.SearchField(c, &p.query, locales.SearchResources(), data.Loading).OnSubmit(func() { actions.Search(p.query, 0) })
 	})
-	if data.Search.ResolvedQuery != "" {
-		kit.Line(c, fmt.Sprintf(locales.SearchingByOriginalName(), data.Search.ResolvedQuery), kit.Caption)
-	} else if data.Search.NameWarning {
-		kit.Line(c, locales.ChineseNameTranslationsUnavailable(), kit.Caption)
-	}
-	if len(data.Search.Suggestions) > 0 {
-		options := make([]kit.SelectOption[string], 0, len(data.Search.Suggestions))
-		for _, suggestion := range data.Search.Suggestions {
-			options = append(options, kit.SelectOption[string]{Value: suggestion.Query, Label: suggestion.Name + " · " + suggestion.Query})
-		}
-		kit.FilterSelect(c, &p.nameChoice, locales.ChooseAMatchingName(), options, 320, func() { p.query = p.nameChoice; actions.Search(p.query, 0) })
-	}
-	ui.Box(c).Height(4).Shrink(0)
-	count := len(data.Search.Hits)
-	if count == 0 {
-		switch {
-		case data.Loading:
-			kit.Loading(c)
-		case data.Error != "":
-			kit.EmptyState(c, kit.Download, locales.CouldNotLoad(), data.Error, func() { kit.Ghost(c, locales.Retry(), func() { actions.Search(p.query, 0) }) })
-		default:
-			kit.EmptyState(c, kit.Cube, locales.NoMatchingResources(), locales.TryAnotherSearchOrAdjustTheFilters(), nil)
-		}
-		return
-	}
-	more := count < data.Search.Total
-	c.Key("online-results")
-	visible := make(map[string]struct{})
-	ui.List(c, &p.onlineList, count+1).Grow(1).FillWidth().MinHeight(0).Margin(0, -8).ItemKey(func(i int) any {
-		if i == count {
-			return "online-end"
-		}
-		return data.Search.Hits[i].ID
-	}).Scrollbars(false).Rows(func(row ui.ListRow) {
-		c := row.Context
-		if row.Index == count {
-			kit.ListEnd(c, count, data.Loading, data.Error, more, func() { actions.Search(data.Query, data.SearchOffset) })
-			return
-		}
-		project := data.Search.Hits[row.Index]
-		visible[project.ID] = struct{}{}
-		installed, number := installedProject(data.Entries, project)
-		kit.ListRow(c, kit.Row{Title: project.DisplayName(), Subtitle: project.DisplayDescription(), Lead: func() {
-			if actions.EnsureVideo != nil {
-				actions.EnsureVideo(project.ID)
+	kit.Toolbar(func() {
+		sources := func() []kit.SelectOption[resourcecatalog.Source] {
+			opts := []kit.SelectOption[resourcecatalog.Source]{{Value: resourcecatalog.CurseForge, Label: "CurseForge"}}
+			if data().Kind != resource.World {
+				opts = append(opts, kit.SelectOption[resourcecatalog.Source]{Value: resourcecatalog.Modrinth, Label: "Modrinth"})
 			}
-			kit.ProjectIcon(c, data.Icons[project.ID], 32, data.Videos[project.ID])
-		}, Badge: func() {
-			if project.Author != "" {
-				kit.Line(c, project.Author, kit.Caption).MinWidth(0).Shrink(100)
-			}
-			resourceProjectBadges(c, project)
-			if installed {
-				label := locales.Installed3()
-				if number != "" {
-					label = locales.Installed4() + number
-				}
-				kit.Badge(c, label, kit.AccentTone)
-			}
-		}, OnClick: func() { actions.Versions(project) }}, func(bool) {
-			if !kit.Compact(c) {
-				ui.Column(c).Width(kit.W(120)).Shrink(0).AlignItems(ui.End).Children(func() {
-					kit.Line(c, downloadCount(project.Downloads)+" "+locales.Downloads6(), kit.Caption)
-				})
-			}
+			return opts
+		}
+		sourceLabel := func() string { return locales.Source3() + " · " + sourceSig.Get().Label() }
+		kit.FilterSelect(sourceSig, sourceLabel, sources, 170, commitSource).Label(locales.Source())
+		p.categoryFilter(data, actions)
+		p.compatibilityFilter(data, actions)
+		ui.Spacer()
+		kit.SearchField(p.query, locales.SearchResources(), func() bool { return data().Loading }).
+			OnSubmit(func() { actions.Search(p.query.Peek(), 0) })
+	})
+	ui.Show(func() bool { return data().Search.ResolvedQuery != "" }, func() {
+		kit.Line(func() string { return fmt.Sprintf(locales.SearchingByOriginalName(), data().Search.ResolvedQuery) }, kit.Caption)
+	}, func() {
+		ui.Show(func() bool { return data().Search.NameWarning }, func() {
+			kit.Line(locales.ChineseNameTranslationsUnavailable(), kit.Caption)
 		})
 	})
-	if actions.ReleaseVideos != nil {
-		actions.ReleaseVideos(visible)
-	}
-	if !data.Loading && data.Error == "" && more && kit.NearListEnd(c, &p.onlineList, count) {
-		actions.Search(data.Query, data.Search.Offset+resourcecatalog.PageSize)
-	}
+	ui.Show(func() bool { return len(data().Search.Suggestions) > 0 }, func() {
+		suggestions := func() []kit.SelectOption[string] {
+			sugs := data().Search.Suggestions
+			options := make([]kit.SelectOption[string], 0, len(sugs))
+			for _, suggestion := range sugs {
+				options = append(options, kit.SelectOption[string]{Value: suggestion.Query, Label: suggestion.Name + " · " + suggestion.Query})
+			}
+			return options
+		}
+		kit.FilterSelect(p.nameChoice, locales.ChooseAMatchingName(), suggestions, 320, func() {
+			p.query.Set(p.nameChoice.Peek())
+			actions.Search(p.query.Peek(), 0)
+		})
+	})
+	ui.Box().Style(s.Height(4), s.NoShrink(true))
+	type resultStage int
+	const (
+		stageHits resultStage = iota
+		stageLoading
+		stageError
+		stageEmpty
+	)
+	ui.DynamicOn(func() resultStage {
+		d := data()
+		if len(d.Search.Hits) > 0 {
+			return stageHits
+		}
+		switch {
+		case d.Loading:
+			return stageLoading
+		case d.Error != "":
+			return stageError
+		default:
+			return stageEmpty
+		}
+	}, func(st resultStage) {
+		switch st {
+		case stageLoading:
+			kit.Loading()
+		case stageError:
+			kit.EmptyState(kit.Download, locales.CouldNotLoad(), ui.Untrack(func() string { return data().Error }), func() {
+				kit.Ghost(locales.Retry(), func() { actions.Search(p.query.Peek(), 0) })
+			})
+		case stageEmpty:
+			kit.EmptyState(kit.Cube, locales.NoMatchingResources(), locales.TryAnotherSearchOrAdjustTheFilters(), nil)
+		default:
+			type onlineHitItem struct {
+				project resourcecatalog.Project
+				end     bool
+			}
+			ui.DynamicOn(func() uint64 { return data().SearchRevision }, func(uint64) {
+				items := ui.NewMemoFunc(func() []onlineHitItem {
+					hits := data().Search.Hits
+					out := make([]onlineHitItem, len(hits)+1)
+					for i, h := range hits {
+						out[i] = onlineHitItem{project: h}
+					}
+					out[len(hits)] = onlineHitItem{end: true}
+					return out
+				}, nil)
+				visible := make(map[string]struct{})
+				ui.List(items, func(it onlineHitItem) string {
+					if it.end {
+						return "online-end"
+					}
+					return it.project.ID
+				}, func(it onlineHitItem, _ ui.ListRow) {
+					if it.end {
+						ui.Dynamic(func() {
+							d := data()
+							count := len(d.Search.Hits)
+							more := count < d.Search.Total
+							kit.ListEnd(count, d.Loading, d.Error, more, func() { actions.Search(d.Query, d.SearchOffset) })
+						})
+						return
+					}
+					project := it.project
+					visible[project.ID] = struct{}{}
+					ui.OnCleanup(func() {
+						delete(visible, project.ID)
+						if actions.ReleaseVideos != nil {
+							actions.ReleaseVideos(visible)
+						}
+					})
+					ui.Dynamic(func() {
+						d := data()
+						installed, number := installedProject(d.Entries, project)
+						kit.ListRow(kit.Row{
+							Title:    project.DisplayName(),
+							Subtitle: project.DisplayDescription(),
+							Lead: func() {
+								if actions.EnsureVideo != nil {
+									actions.EnsureVideo(project.ID)
+								}
+								kit.ProjectIcon(d.Icons[project.ID], 32, d.Videos[project.ID])
+							},
+							Badge: func() {
+								if project.Author != "" {
+									kit.Line(project.Author, kit.Caption).Style(s.MinWidth(0), s.Shrink(100))
+								}
+								resourceProjectBadges(project)
+								if installed {
+									label := locales.Installed3()
+									if number != "" {
+										label = locales.Installed4() + number
+									}
+									kit.Badge(label, kit.AccentTone)
+								}
+							},
+							OnClick: func() { actions.Versions(project) },
+						}, func(bool) {
+							ui.Show(func() bool { return !kit.Compact() }, func() {
+								ui.Column().Style(s.Width(kit.W(120)), s.NoShrink(true), s.Align(s.End)).Children(func() {
+									kit.Line(downloadCount(project.Downloads)+" "+locales.Downloads6(), kit.Caption)
+								})
+							})
+						})
+					})
+				}).NearEnd(1).EndReached(func(int) {
+					d := data()
+					if !d.Loading && d.Error == "" && len(d.Search.Hits) < d.Search.Total {
+						actions.Search(d.Query, d.Search.Offset+resourcecatalog.PageSize)
+					}
+				}).Scrollbars(false).Key("online-results").
+					Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0), s.Margin(0, -8))
+			})
+		}
+	})
 }
 
-func resourceProjectBadges(c *ui.Context, project resourcecatalog.Project) {
+func resourceProjectBadges(project resourcecatalog.Project) {
 	nameLength := len([]rune(project.DisplayName()))
 	visible := 1
 	if nameLength > 24 {
@@ -120,28 +197,35 @@ func resourceProjectBadges(c *ui.Context, project resourcecatalog.Project) {
 	}
 	visible = min(visible, len(project.Categories))
 	for _, category := range project.Categories[:visible] {
-		kit.Badge(c, category, kit.Dim)
+		kit.Badge(category, kit.Dim)
 	}
-	kit.Badge(c, project.Source.Label(), kit.Dim)
+	kit.Badge(project.Source.Label(), kit.Dim)
 	if remaining := len(project.Categories) - visible; remaining > 0 {
-		kit.Badge(c, fmt.Sprintf("+%d", remaining), kit.Dim)
+		kit.Badge(fmt.Sprintf("+%d", remaining), kit.Dim)
 	}
 }
 
-func (p *Resources) categoryFilter(c *ui.Context, data *ResourcesData, actions ResourcesActions) ui.Element {
-	options := resourceCategoryOptions(data.Kind, data.Source)
-	value := data.Category
-	return kit.FilterSelect(c, &value, resourceCategoryLabel(data, options), options, 230, func() {
+func (p *Resources) categoryFilter(data func() *ResourcesData, actions ResourcesActions) ui.Element {
+	catSig, commitCat := bindReader(func() string { return data().Category }, func(v string) { data().Category = v }, func() {
 		if actions.CategoryChanged != nil {
-			actions.CategoryChanged(value)
+			actions.CategoryChanged(data().Category)
 		}
-	}).Disabled(len(options) == 1 || actions.CategoryChanged == nil).Label(locales.ResourceCategory())
+	})
+	options := ui.NewMemoFunc(func() []kit.SelectOption[string] {
+		d := data()
+		return resourceCategoryOptions(d.Kind, d.Source)
+	}, slices.Equal)
+	return kit.FilterSelect(catSig, func() string {
+		return resourceCategoryLabel(catSig.Get(), options.Get())
+	}, options, 230, commitCat).
+		Disabled(func() bool { return len(options.Get()) == 1 || actions.CategoryChanged == nil }).
+		Label(locales.ResourceCategory())
 }
 
-func resourceCategoryLabel(data *ResourcesData, options []kit.SelectOption[string]) string {
+func resourceCategoryLabel(selected string, options []kit.SelectOption[string]) string {
 	label := locales.All()
 	for _, option := range options {
-		if option.Value == data.Category {
+		if option.Value == selected {
 			label = option.Label
 			break
 		}
@@ -198,122 +282,205 @@ func curseForgeCategoryOptions(kind resource.Kind) []kit.SelectOption[string] {
 	return nil
 }
 
-func (p *Resources) versions(c *ui.Context, data *ResourcesData, actions ResourcesActions) {
-	p.versionsFullPage(c, data, actions)
-}
-
-func (p *Resources) versionsFullPage(c *ui.Context, data *ResourcesData, actions ResourcesActions) {
-	project := data.Project
+func (p *Resources) versionsFullPage(data func() *ResourcesData, actions ResourcesActions) {
+	project := ui.Untrack(func() *resourcecatalog.Project { return data().Project })
 	if project == nil {
 		return
 	}
-	services := c.Services()
-	ui.Column(c).FillWidth().Shrink(0).Gap(12).Children(func() {
-		kit.BackBar(c, data.Kind.Label(), actions.Back, nil)
-		kit.IdentityHeader(c, kit.Identity{Icon: data.Icons[project.ID], Video: data.Videos[project.ID], Name: project.DisplayName(), Meta: kit.MetaLine(project.Author, downloadCount(project.Downloads)+" "+locales.Downloads6())}, nil, func() {
-			if project.Website != "" {
-				kit.IconButton(c, kit.External, false, func() { services.OpenURL(project.Website) }).Label(locales.OpenProjectWebsite())
+	ui.Column().Style(s.Width(s.Fill), s.NoShrink(true), s.Gap(12)).Children(func() {
+		kit.BackBar(ui.Untrack(func() string { return data().Kind.Label() }), actions.Back, nil)
+		ui.Dynamic(func() {
+			d := data()
+			proj := d.Project
+			if proj == nil {
+				return
 			}
+			kit.IdentityHeader(kit.Identity{
+				Icon:  d.Icons[proj.ID],
+				Video: d.Videos[proj.ID],
+				Name:  proj.DisplayName(),
+				Meta:  kit.MetaLine(proj.Author, downloadCount(proj.Downloads)+" "+locales.Downloads6()),
+			}, nil, func() {
+				if proj.Website != "" {
+					kit.IconButton(kit.External, false, func() { _ = mygo.Shell.OpenExternal(proj.Website) }).Label(locales.OpenProjectWebsite())
+				}
+			})
 		})
 	})
-	ui.Box(c).Height(8).Shrink(0)
-	kit.Toolbar(c, func() {
-		games := []kit.SelectOption[string]{{Value: resourcecatalog.AnyCompatibility, Label: locales.All()}}
-		loaders := []kit.SelectOption[string]{{Value: resourcecatalog.AnyCompatibility, Label: locales.All()}}
-		for _, v := range data.Versions {
-			for _, g := range v.GameVersions {
-				if !slices.ContainsFunc(games, func(o kit.SelectOption[string]) bool { return o.Value == g }) {
-					games = append(games, kit.SelectOption[string]{Value: g, Label: g})
+	ui.Box().Style(s.Height(8), s.NoShrink(true))
+	filterRev := ui.NewSignal[uint64](0)
+	bump := func() { filterRev.Set(filterRev.Peek() + 1) }
+	kit.Toolbar(func() {
+		games := ui.NewMemoFunc(func() []kit.SelectOption[string] {
+			opts := []kit.SelectOption[string]{{Value: resourcecatalog.AnyCompatibility, Label: locales.All()}}
+			for _, v := range data().Versions {
+				for _, g := range v.GameVersions {
+					if !slices.ContainsFunc(opts, func(o kit.SelectOption[string]) bool { return o.Value == g }) {
+						opts = append(opts, kit.SelectOption[string]{Value: g, Label: g})
+					}
 				}
 			}
-			for _, l := range v.Loaders {
-				if !slices.ContainsFunc(loaders, func(o kit.SelectOption[string]) bool { return o.Value == l }) {
-					loaders = append(loaders, kit.SelectOption[string]{Value: l, Label: loaderLabel(l)})
+			return opts
+		}, slices.Equal)
+		loaders := ui.NewMemoFunc(func() []kit.SelectOption[string] {
+			opts := []kit.SelectOption[string]{{Value: resourcecatalog.AnyCompatibility, Label: locales.All()}}
+			for _, v := range data().Versions {
+				for _, l := range v.Loaders {
+					if !slices.ContainsFunc(opts, func(o kit.SelectOption[string]) bool { return o.Value == l }) {
+						opts = append(opts, kit.SelectOption[string]{Value: l, Label: loaderLabel(l)})
+					}
 				}
 			}
-		}
-		changed := func() { p.versionList = ui.ListState{} }
-		kit.FilterSelect(c, &p.versionCompatibility.GameVersion, p.versionGameLabel(data), games, 200, changed).Label(locales.GameVersion())
-		kit.FilterSelect(c, &p.versionCompatibility.Loader, p.versionLoaderLabel(data), loaders, 200, changed).Label(locales.Loader())
-		kit.FilterSelect(c, &p.versionChannel, p.versionChannelLabel(), []kit.SelectOption[string]{{Value: "", Label: locales.All()}, {Value: "release", Label: locales.Release()}, {Value: "beta", Label: "Beta"}, {Value: "alpha", Label: "Alpha"}}, 180, changed).Label(locales.Channel())
-		ui.Spacer(c)
-		if installed, number := installedProject(data.Entries, *project); installed {
-			if !kit.Compact(c) {
-				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() { kit.StatusDot(c, kit.Warning); kit.Line(c, locales.Installed4()+number, kit.Caption) })
+			return opts
+		}, slices.Equal)
+		kit.FilterSelect(p.versionGame, func() string { return p.versionGameLabel() }, games, 200, bump).Label(locales.GameVersion())
+		kit.FilterSelect(p.versionLoader, func() string { return p.versionLoaderLabel() }, loaders, 200, bump).Label(locales.Loader())
+		kit.FilterSelect(p.versionChannel, func() string { return p.versionChannelLabel() }, []kit.SelectOption[string]{{Value: "", Label: locales.All()}, {Value: "release", Label: locales.Release()}, {Value: "beta", Label: "Beta"}, {Value: "alpha", Label: "Alpha"}}, 180, bump).Label(locales.Channel())
+		ui.Spacer()
+		ui.Show(func() bool {
+			d := data()
+			if d.Project == nil {
+				return false
 			}
-			kit.Segmented(c, &p.conflictChoice, locales.ReplaceExisting(), locales.KeepDisabled2())
-		}
+			installed, _ := installedProject(d.Entries, *d.Project)
+			return installed
+		}, func() {
+			ui.Show(func() bool { return !kit.Compact() }, func() {
+				ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
+					kit.StatusDot(kit.Warning)
+					kit.Line(func() string {
+						d := data()
+						if d.Project == nil {
+							return ""
+						}
+						_, number := installedProject(d.Entries, *d.Project)
+						return locales.Installed4() + number
+					}, kit.Caption)
+				})
+			})
+			kit.Segmented(p.conflictChoice, locales.ReplaceExisting(), locales.KeepDisabled2())
+		})
 	})
-	versions := p.filteredVersions(data)
-	if data.Loading && len(versions) == 0 {
-		kit.Loading(c)
-		return
-	}
-	if len(versions) == 0 {
-		if data.Error != "" {
-			kit.EmptyState(c, kit.Download, locales.CouldNotLoad(), data.Error, func() { kit.Button(c, locales.Retry(), func() { actions.Versions(*project) }) })
-		} else {
-			kit.EmptyState(c, kit.Cube, locales.NoCompatibleVersions(), locales.AdjustTheGameVersionLoaderOrChannelFilters(), nil)
+	versions := ui.NewMemoFunc(func() []resourcecatalog.Version { return p.filteredVersions(data()) }, nil)
+	type verStage int
+	const (
+		verList verStage = iota
+		verLoading
+		verError
+		verEmpty
+	)
+	ui.DynamicOn(func() verStage {
+		d := data()
+		vs := versions.Get()
+		if d.Loading && len(vs) == 0 {
+			return verLoading
 		}
-		return
-	}
-	ui.Box(c).Height(4).Shrink(0)
-	c.Key("resource-versions")
-	ui.List(c, &p.versionList, len(versions)+1).Grow(1).FillWidth().MinHeight(0).Margin(0, -8).ItemKey(func(i int) any {
-		if i == len(versions) {
-			return "versions-end"
-		}
-		return versions[i].ID
-	}).Scrollbars(false).Rows(func(row ui.ListRow) {
-		c := row.Context
-		if row.Index == len(versions) {
-			kit.ListEnd(c, len(versions), false, "", false, nil)
-			return
-		}
-		v := versions[row.Index]
-		installed, _, current := installedVersion(data.Entries, v)
-		label, badge := locales.Install(), ""
-		if installed {
-			if current {
-				label, badge = locales.Reinstall(), locales.CurrentVersion()
-			} else if p.conflictChoice == 0 {
-				label = locales.Replace()
-			} else {
-				label = locales.InstallAlongside()
+		if len(vs) == 0 {
+			if d.Error != "" {
+				return verError
 			}
+			return verEmpty
 		}
-		if !v.Downloadable && v.Website != "" {
-			label = locales.DownloadInBrowser()
-		}
-		action := func() {
-			if !v.Downloadable && v.Website != "" {
-				services.OpenURL(v.Website)
-			} else {
-				p.requestInstall(v, data, actions)
+		return verList
+	}, func(st verStage) {
+		switch st {
+		case verLoading:
+			kit.Loading()
+		case verError:
+			kit.EmptyState(kit.Download, locales.CouldNotLoad(), ui.Untrack(func() string { return data().Error }), func() {
+				kit.Button(locales.Retry(), func() { actions.Versions(*project) })
+			})
+		case verEmpty:
+			kit.EmptyState(kit.Cube, locales.NoCompatibleVersions(), locales.AdjustTheGameVersionLoaderOrChannelFilters(), nil)
+		default:
+			ui.Box().Style(s.Height(4), s.NoShrink(true))
+			type verItem struct {
+				v   resourcecatalog.Version
+				end bool
 			}
+			ui.DynamicOn(filterRev.Get, func(uint64) {
+				listItems := ui.NewMemoFunc(func() []verItem {
+					vs := versions.Get()
+					out := make([]verItem, len(vs)+1)
+					for i, v := range vs {
+						out[i] = verItem{v: v}
+					}
+					out[len(vs)] = verItem{end: true}
+					return out
+				}, nil)
+				ui.List(listItems, func(it verItem) string {
+					if it.end {
+						return "versions-end"
+					}
+					return it.v.ID
+				}, func(it verItem, _ ui.ListRow) {
+					if it.end {
+						ui.Dynamic(func() {
+							kit.ListEnd(len(versions.Get()), false, "", false, nil)
+						})
+						return
+					}
+					v := it.v
+					ui.Dynamic(func() {
+						d := data()
+						installed, _, current := installedVersion(d.Entries, v)
+						label, badge := locales.Install(), ""
+						if installed {
+							if current {
+								label, badge = locales.Reinstall(), locales.CurrentVersion()
+							} else if p.conflictChoice.Get() == 0 {
+								label = locales.Replace()
+							} else {
+								label = locales.InstallAlongside()
+							}
+						}
+						if !v.Downloadable && v.Website != "" {
+							label = locales.DownloadInBrowser()
+						}
+						action := func() {
+							if !v.Downloadable && v.Website != "" {
+								_ = mygo.Shell.OpenExternal(v.Website)
+							} else {
+								p.requestInstall(v, data(), actions)
+							}
+						}
+						title := v.Number
+						if title == "" {
+							title = v.Name
+						}
+						deps := locales.NoDependencies()
+						if len(v.Dependencies) > 0 {
+							deps = fmt.Sprintf(locales.Dependencies(), len(v.Dependencies))
+						}
+						kit.VersionRow(kit.VersionRowData{
+							Title:         title,
+							Subtitle:      kit.MetaLine(v.Name, deps),
+							Channel:       typeChannel(v.Channel),
+							Tone:          channelTone(v.Channel),
+							Badge:         badge,
+							Compatibility: kit.MetaLine(strings.Join(v.GameVersions, " / "), strings.Join(v.Loaders, " / ")),
+							Detail:        kit.MetaLine(v.Published.Format("2006-01-02"), formatVersionSize(v.Size)),
+							Action:        label,
+							Disabled:      d.Busy || d.EntriesLoading,
+						}, action)
+					})
+				}).Scrollbars(false).Key("resource-versions").
+					Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0), s.Margin(0, -8))
+			})
 		}
-		title := v.Number
-		if title == "" {
-			title = v.Name
-		}
-		deps := locales.NoDependencies()
-		if len(v.Dependencies) > 0 {
-			deps = fmt.Sprintf(locales.Dependencies(), len(v.Dependencies))
-		}
-		kit.VersionRow(c, kit.VersionRowData{Title: title, Subtitle: kit.MetaLine(v.Name, deps), Channel: typeChannel(v.Channel), Tone: channelTone(v.Channel), Badge: badge, Compatibility: kit.MetaLine(strings.Join(v.GameVersions, " / "), strings.Join(v.Loaders, " / ")), Detail: kit.MetaLine(v.Published.Format("2006-01-02"), formatVersionSize(v.Size)), Action: label, Disabled: data.Busy || data.EntriesLoading}, action)
 	})
 }
 
-func (p *Resources) versionGameLabel(data *ResourcesData) string {
-	value := p.versionCompatibility.GameVersion
+func (p *Resources) versionGameLabel() string {
+	value := p.versionGame.Get()
 	if value == "" || value == resourcecatalog.AnyCompatibility {
 		value = locales.All()
 	}
 	return locales.GameVersion() + " · " + value
 }
 
-func (p *Resources) versionLoaderLabel(data *ResourcesData) string {
-	value := p.versionCompatibility.Loader
+func (p *Resources) versionLoaderLabel() string {
+	value := p.versionLoader.Get()
 	if value == "" || value == resourcecatalog.AnyCompatibility {
 		value = locales.All()
 	}
@@ -321,24 +488,30 @@ func (p *Resources) versionLoaderLabel(data *ResourcesData) string {
 }
 
 func (p *Resources) versionChannelLabel() string {
-	if p.versionChannel == "" {
+	ch := p.versionChannel.Get()
+	if ch == "" {
 		return locales.Channel() + " · " + locales.All()
 	}
-	return locales.Channel() + " · " + typeChannel(p.versionChannel)
+	return locales.Channel() + " · " + typeChannel(ch)
 }
 
 func (p *Resources) filteredVersions(data *ResourcesData) []resourcecatalog.Version {
-	filter := p.versionCompatibility.Apply(resourcecatalog.Filter{GameVersion: data.GameVersion, Loaders: []string{loaderID(data.Loader)}})
+	compat := resourcecatalog.CompatibilityFilter{
+		GameVersion: p.versionGame.Get(),
+		Loader:      p.versionLoader.Get(),
+	}
+	filter := compat.Apply(resourcecatalog.Filter{GameVersion: data.GameVersion, Loaders: []string{loaderID(data.Loader)}})
 	game, loader := filter.GameVersion, strings.Join(filter.Loaders, " / ")
 	if data.Kind != resource.Mod {
 		loader = ""
 	}
-	if game == "" && loader == "" && p.versionChannel == "" {
+	ch := p.versionChannel.Get()
+	if game == "" && loader == "" && ch == "" {
 		return data.Versions
 	}
 	filtered := make([]resourcecatalog.Version, 0, len(data.Versions))
 	for _, version := range data.Versions {
-		if p.versionChannel != "" && version.Channel != p.versionChannel {
+		if ch != "" && version.Channel != ch {
 			continue
 		}
 		if game != "" && len(version.GameVersions) > 0 && !slices.Contains(version.GameVersions, game) {
@@ -427,37 +600,47 @@ func installedVersion(entries []resource.Entry, version resourcecatalog.Version)
 	return false, "", false
 }
 
-func (p *Resources) compatibilityFilter(c *ui.Context, data *ResourcesData, actions ResourcesActions) {
-	changed := func() { actions.Search(p.query, 0) }
-	gameOptions := []kit.SelectOption[string]{{Value: resourcecatalog.AnyCompatibility, Label: locales.All()}}
-	seen := make(map[string]bool)
-	addGame := func(game string) {
-		if game != "" && game != resourcecatalog.AnyCompatibility && !seen[game] {
-			gameOptions = append(gameOptions, kit.SelectOption[string]{Value: game, Label: game})
-			seen[game] = true
-		}
-	}
-	addGame(data.GameVersion)
-	addGame(data.Compatibility.GameVersion)
-	for _, version := range data.GameVersions {
-		if version.Type == "release" {
-			addGame(version.ID)
-		}
-	}
-	kit.FilterSelect(c, &data.Compatibility.GameVersion, compatibilityGameLabel(data), gameOptions, 180, changed).Label(locales.GameVersion())
-	if data.Kind == resource.Mod {
-		loaderOptions := []kit.SelectOption[string]{{Value: resourcecatalog.AnyCompatibility, Label: locales.All()}}
-		for _, loader := range []string{loaderID(data.Loader), "forge", "neoforge", "fabric", "quilt", "liteloader"} {
-			if loader != "" && !slices.ContainsFunc(loaderOptions, func(option kit.SelectOption[string]) bool { return option.Value == loader }) {
-				loaderOptions = append(loaderOptions, kit.SelectOption[string]{Value: loader, Label: loaderLabel(loader)})
+func (p *Resources) compatibilityFilter(data func() *ResourcesData, actions ResourcesActions) {
+	changed := func() { actions.Search(p.query.Peek(), 0) }
+	gameSig, commitGame := bindReader(func() string { return data().Compatibility.GameVersion }, func(v string) { data().Compatibility.GameVersion = v }, changed)
+	loaderSig, commitLoader := bindReader(func() string { return data().Compatibility.Loader }, func(v string) { data().Compatibility.Loader = v }, changed)
+
+	gameOptions := ui.NewMemoFunc(func() []kit.SelectOption[string] {
+		d := data()
+		opts := []kit.SelectOption[string]{{Value: resourcecatalog.AnyCompatibility, Label: locales.All()}}
+		seen := make(map[string]bool)
+		addGame := func(game string) {
+			if game != "" && game != resourcecatalog.AnyCompatibility && !seen[game] {
+				opts = append(opts, kit.SelectOption[string]{Value: game, Label: game})
+				seen[game] = true
 			}
 		}
-		kit.FilterSelect(c, &data.Compatibility.Loader, compatibilityLabel(data.Compatibility.Loader), loaderOptions, 180, changed).Label(locales.Loader())
-	}
+		addGame(d.GameVersion)
+		addGame(d.Compatibility.GameVersion)
+		for _, version := range d.GameVersions {
+			if version.Type == "release" {
+				addGame(version.ID)
+			}
+		}
+		return opts
+	}, slices.Equal)
+	kit.FilterSelect(gameSig, func() string { return compatibilityGameLabel(gameSig.Get()) }, gameOptions, 180, commitGame).Label(locales.GameVersion())
+	ui.Show(func() bool { return data().Kind == resource.Mod }, func() {
+		loaderOptions := ui.NewMemoFunc(func() []kit.SelectOption[string] {
+			d := data()
+			opts := []kit.SelectOption[string]{{Value: resourcecatalog.AnyCompatibility, Label: locales.All()}}
+			for _, loader := range []string{loaderID(d.Loader), "forge", "neoforge", "fabric", "quilt", "liteloader"} {
+				if loader != "" && !slices.ContainsFunc(opts, func(option kit.SelectOption[string]) bool { return option.Value == loader }) {
+					opts = append(opts, kit.SelectOption[string]{Value: loader, Label: loaderLabel(loader)})
+				}
+			}
+			return opts
+		}, slices.Equal)
+		kit.FilterSelect(loaderSig, func() string { return compatibilityLabel(loaderSig.Get()) }, loaderOptions, 180, commitLoader).Label(locales.Loader())
+	})
 }
 
-func compatibilityGameLabel(data *ResourcesData) string {
-	value := data.Compatibility.GameVersion
+func compatibilityGameLabel(value string) string {
 	if value == "" || value == resourcecatalog.AnyCompatibility {
 		value = locales.AllVersions()
 	}
@@ -475,56 +658,48 @@ func compatibilityLabel(value string) string {
 	}
 }
 
-func (p *Resources) missing(c *ui.Context, data *ResourcesData, actions ResourcesActions) {
-	if !data.MissingOpen {
-		data.Missing = nil
-		p.missingList = ui.ListState{}
-		return
-	}
-	if data.UpdatesOpen {
-		return
-	}
-	kit.Dialog(c, &data.MissingOpen, kit.DialogM, func(back, panel ui.Element) {
-		panel.Height(float32(min(510, 280+min(4, len(data.Missing))*56))).MaxHeightPercent(85)
-		panel.Children(func() {
-			kit.DialogHeader(c, locales.AddMissingResourceFiles(), actions.CloseMissing)
-			p.missingBody(c, data, actions)
+func (p *Resources) missing(data func() *ResourcesData, actions ResourcesActions) {
+	open := dialogOpen(func() bool { d := data(); return d != nil && d.MissingOpen && !d.UpdatesOpen }, actions.CloseMissing)
+	kit.Dialog(open, kit.DialogM, func(_, panel ui.Element) {
+		panel.Style(
+			s.Height(func() s.Length { return s.Px(float32(min(510, 280+min(4, len(data().Missing))*56))) }),
+			s.MaxHeight(s.Percent(85)),
+		).Children(func() {
+			kit.DialogHeader(locales.AddMissingResourceFiles(), actions.CloseMissing)
+			p.missingBody(data, actions)
 		})
 	})
-	if !data.MissingOpen {
-		actions.CloseMissing()
-	}
 }
 
-func (p *Resources) missingBody(c *ui.Context, data *ResourcesData, actions ResourcesActions) {
-	services := c.Services()
-	kit.Label(c, locales.SelectOrDropDownloadedFiles(), kit.Body).TextColor(kit.Muted).Wrap()
-	if data.MissingError != "" {
-		kit.ErrorText(c, data.MissingError).MaxLines(3).Ellipsis("…")
-	}
-	ui.List(c, &p.missingList, len(data.Missing)).FillWidth().Grow(1).MinHeight(0).Padding(0, kit.ScrollbarGutter, 0, 0).ItemKey(func(i int) any { return data.Missing[i].SHA1 + ":" + data.Missing[i].Name }).Scrollbars(false).Rows(func(row ui.ListRow) {
-		c := row.Context
-		file := data.Missing[row.Index]
-		ui.Row(c).FillWidth().Padding(8, 0).Gap(12).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-				kit.Label(c, file.Name, kit.Body).MaxLines(1).Ellipsis("…")
-				kit.Label(c, fmt.Sprintf("%.2f MiB", float64(file.Size)/(1<<20)), kit.Body).TextColor(kit.Muted)
+func (p *Resources) missingBody(data func() *ResourcesData, actions ResourcesActions) {
+	kit.Label(locales.SelectOrDropDownloadedFiles(), kit.Body).Style(s.TextColor(kit.Muted), s.Wrap(true))
+	ui.Show(func() bool { return data().MissingError != "" }, func() {
+		kit.ErrorText(func() string { return data().MissingError }).Style(s.MaxLines(3), s.Ellipsis("…"))
+	})
+	ui.List(func() []resourcecatalog.MissingFile { return data().Missing }, func(f resourcecatalog.MissingFile) string {
+		return f.SHA1 + ":" + f.Name
+	}, func(file resourcecatalog.MissingFile, _ ui.ListRow) {
+		ui.Row().Style(s.Width(s.Fill), s.Padding(8, 0), s.Gap(12), s.Align(s.Center)).Children(func() {
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(4)).Children(func() {
+				kit.Label(file.Name, kit.Body).Style(s.MaxLines(1), s.Ellipsis("…"))
+				kit.Label(fmt.Sprintf("%.2f MiB", float64(file.Size)/(1<<20)), kit.Body).Style(s.TextColor(kit.Muted))
 			})
-			kit.Button(c, locales.DownloadInBrowser(), func() { services.OpenURL(file.Website) }).Disabled(file.Website == "")
+			kit.Button(locales.DownloadInBrowser(), func() { _ = mygo.Shell.OpenExternal(file.Website) }).Disabled(file.Website == "")
+		})
+	}).Scrollbars(false).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Padding(0, kit.ScrollbarGutter, 0, 0))
+	ui.Show(func() bool { return data().MissingStatus != "" }, func() {
+		kit.Label(func() string { return data().MissingStatus }, kit.Body).Style(s.TextColor(kit.Muted), s.MaxLines(2), s.Ellipsis("…"))
+	})
+	ui.Show(func() bool { return data().MissingBusy }, func() {
+		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Spinner().Style(s.Width(16), s.Height(16))
+			kit.Label(locales.VerifyingFiles(), kit.Body).Style(s.TextColor(kit.Muted))
 		})
 	})
-	if data.MissingStatus != "" {
-		kit.Label(c, data.MissingStatus, kit.Body).TextColor(kit.Muted).MaxLines(2).Ellipsis("…")
-	}
-	if data.MissingBusy {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Spinner(c).Size(16, 16)
-			kit.Label(c, locales.VerifyingFiles(), kit.Body).TextColor(kit.Muted)
-		})
-	}
-	kit.DialogFooter(c, func() {
-		kit.Button(c, locales.ChooseFiles(), actions.Supplement).Disabled(data.Busy || data.MissingBusy)
-		kit.Primary(c, locales.Retry(), actions.RetryMissing).Disabled(data.Busy || data.MissingBusy)
+	kit.DialogFooter(func() {
+		disabled := func() bool { d := data(); return d.Busy || d.MissingBusy }
+		kit.Button(locales.ChooseFiles(), actions.Supplement).Disabled(disabled)
+		kit.Primary(locales.Retry(), actions.RetryMissing).Disabled(disabled)
 	})
 }
 
@@ -539,6 +714,7 @@ func typeChannel(channel string) string {
 	}
 	return channel
 }
+
 func downloadCount(count int64) string {
 	if strings.HasPrefix(strings.ToLower(i18n.Locale()), "en") {
 		if count >= 1000000000 {

@@ -20,7 +20,11 @@ func (a *app) createMainWindow() {
 		BackgroundColor: kit.HexColor(kit.Window),
 		Frameless:       true,
 		StateKey:        "main",
-		Content:         ui.View(a.view),
+		Content: ui.View(func() {
+			c := ui.Current()
+			ui.Effect(func() { c.SetTheme(kit.Theme()) })
+			a.view()
+		}),
 	})
 	a.refreshZoomScreen()
 	a.win.OnMove(a.refreshZoomScreen)
@@ -28,11 +32,17 @@ func (a *app) createMainWindow() {
 	a.win.OnHide(a.cancelZoomOutline)
 	a.win.OnResize(a.cancelZoomOutline)
 	offDisplays := mygo.Screen.OnDisplaysChanged(a.refreshZoomScreen)
+	offTheme := mygo.Theme.OnUpdated(func() {
+		if a.win != nil {
+			a.win.Update(func() { a.applyAppearance(mygo.Theme.IsDark()) })
+		}
+	})
 	a.win.OnClose(a.launcherClosing)
 	a.win.OnShow(a.launcherShown)
 	a.win.OnRestore(a.launcherShown)
 	a.win.OnClosed(func() {
 		offDisplays()
+		offTheme()
 		if a.recreatingWindow {
 			a.closeViews()
 			a.destroyTray()

@@ -19,6 +19,7 @@ import (
 	"github.com/UruhaLushia/tomori/internal/logstore"
 	"github.com/UruhaLushia/tomori/internal/minecraft"
 	"github.com/UruhaLushia/tomori/internal/network/download"
+	"github.com/UruhaLushia/tomori/internal/resource"
 	"github.com/UruhaLushia/tomori/internal/systeminfo"
 	"github.com/UruhaLushia/tomori/locales"
 )
@@ -69,6 +70,8 @@ type app struct {
 	recreatingWindow    bool
 	fpsWindow           *mygo.Window
 	fpsWindowClosing    bool
+	fpsRev              *ui.Signal[uint64]
+	fpsCancel           func()
 	fpsMu               sync.Mutex
 	fpsFrameStart       time.Time
 	fpsFrameCount       int
@@ -125,29 +128,29 @@ type app struct {
 	avatars             map[string]accountAvatar
 	avatarID            uint64
 
-	section       int
-	page          int
+	section       *ui.Signal[int]
+	page          *ui.Signal[int]
 	pageDirection int
-	sectionScroll ui.ScrollState
+	sectionScroll *ui.ScrollState
+	navMode       *ui.Signal[int]
 
-	downloadCategory      string
+	downloadCategory      *ui.Signal[string]
 	downloadCategoryStrip kit.ScrollTabsState
-	downloadVersionQuery  string
-	downloadVersionFilter int
-	downloadVersionsList  ui.ListState
+	downloadVersionQuery  *ui.Signal[string]
+	downloadVersionFilter *ui.Signal[int]
 
 	versions        []minecraft.VersionSummary
 	manifestError   string
 	manifestLoading bool
 
-	openSection int
+	openSection *ui.Signal[int]
 
 	installed           map[string]bool
 	installedList       []minecraft.Instance
 	java                []java.Runtime
 	javaLoading         bool
 	javaDownloading     bool
-	javaDownloadOpen    bool
+	javaDownloadOpen    *ui.Signal[bool]
 	javaDownloadRequest java.DownloadRequest
 	instancesReady      bool
 	launchRequests      []launchrequest.Request
@@ -159,12 +162,58 @@ type app struct {
 	logs     []page.LogLine
 	logStart int
 
-	downloadOpen    bool
+	downloadOpen    *ui.Signal[bool]
 	notices         []ui.Toast
+	toastCtx        *ui.Context
+	zoomToastCancel func()
 	installSpace    spaceAssessment
 	packSpace       spaceAssessment
 	resourceSpace   spaceAssessment
 	packUpdateSpace spaceAssessment
+
+	cfgRev       *ui.Signal[uint64]
+	fontsRev     *ui.Signal[uint64]
+	zoomRev      *ui.Signal[uint64]
+	downloadsRev *ui.Signal[uint64]
+	instancesRev *ui.Signal[uint64]
+	homeRev      *ui.Signal[uint64]
+	accountsRev  *ui.Signal[uint64]
+	logsRev      *ui.Signal[uint64]
+	javaRev      *ui.Signal[uint64]
+	memoryRev    *ui.Signal[uint64]
+	dialogsRev   *ui.Signal[uint64]
+}
+
+func (a *app) initSignals() {
+	a.section = ui.NewSignal(0)
+	a.page = ui.NewSignal(0)
+	a.openSection = ui.NewSignal(-1)
+	a.sectionScroll = ui.NewScrollState()
+	a.navMode = ui.NewSignal(a.cfg.Appearance.Navigation)
+	a.downloadCategory = ui.NewSignal(string(resource.Mod))
+	a.downloadVersionQuery = ui.NewSignal("")
+	a.downloadVersionFilter = ui.NewSignal(0)
+	a.javaDownloadOpen = ui.NewSignal(false)
+	a.downloadOpen = ui.NewSignal(false)
+	a.cfgRev = ui.NewSignal[uint64](0)
+	a.fontsRev = ui.NewSignal[uint64](0)
+	a.zoomRev = ui.NewSignal[uint64](0)
+	a.downloadsRev = ui.NewSignal[uint64](0)
+	a.instancesRev = ui.NewSignal[uint64](0)
+	a.homeRev = ui.NewSignal[uint64](0)
+	a.accountsRev = ui.NewSignal[uint64](0)
+	a.logsRev = ui.NewSignal[uint64](0)
+	a.javaRev = ui.NewSignal[uint64](0)
+	a.memoryRev = ui.NewSignal[uint64](0)
+	a.dialogsRev = ui.NewSignal[uint64](0)
+	a.fpsRev = ui.NewSignal[uint64](0)
+	a.directoryPicker.rev = ui.NewSignal[uint64](0)
+}
+
+func (a *app) bump(sig *ui.Signal[uint64]) {
+	if sig != nil {
+		sig.Set(sig.Peek() + 1)
+	}
 }
 
 func Run(request launchrequest.Request) error {
@@ -196,15 +245,27 @@ func Run(request launchrequest.Request) error {
 		installed:      map[string]bool{},
 		downloadBudget: download.NewBudget(store.Config.Download.Workers, max(store.Config.Download.Workers, store.Config.Download.Connections)),
 	}
-	a.openSection = -1
+	a.initSignals()
 	a.ctx, a.shutdown = context.WithCancel(context.Background())
 	a.logFile = logFile
 	a.logStore = logs
 	mygo.App.SetLanguages("zh-Hans", "en")
 	mygo.App.OnLocaleChanged(func(string) { a.updateTray() })
 	mygo.App.OnActivate(func(bool) { a.showLauncher() })
-	mygo.App.OnSecondInstance(a.receiveArguments)
-	mygo.App.OnOpenURL(a.receiveURL)
+	mygo.App.OnSecondInstance(func(args []string, directory string) {
+		if a.win != nil {
+			a.win.Update(func() { a.receiveArguments(args, directory) })
+			return
+		}
+		a.receiveArguments(args, directory)
+	})
+	mygo.App.OnOpenURL(func(raw string) {
+		if a.win != nil {
+			a.win.Update(func() { a.receiveURL(raw) })
+			return
+		}
+		a.receiveURL(raw)
+	})
 	mygo.App.SetLocale(a.cfg.Appearance.Language)
 	if !request.URL {
 		a.receiveLaunchRequest(request)
@@ -220,7 +281,7 @@ func Run(request launchrequest.Request) error {
 		a.warmup()
 		a.createMainWindow()
 		a.startLogUpdates()
-		a.bootstrap()
+		a.win.Update(a.bootstrap)
 	})
 	err = mygo.App.Run()
 	a.shutdown()

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/UruhaLushia/tomori/internal/kit"
@@ -57,14 +58,15 @@ func (a *app) openFPSWindow() {
 		if a.fpsWindow == w {
 			a.fpsWindow = nil
 		}
+		if a.fpsCancel != nil {
+			a.fpsCancel()
+			a.fpsCancel = nil
+		}
 		closing := a.fpsWindowClosing
 		a.fpsWindowClosing = false
 		if !closing && a.cfg != nil && a.cfg.Appearance.ShowFPS {
 			a.cfg.Appearance.ShowFPS = false
 			a.saveConfig()
-			if a.win != nil {
-				a.win.Invalidate()
-			}
 		}
 	})
 }
@@ -89,19 +91,20 @@ func (a *app) resetFPS() {
 	a.fpsMu.Unlock()
 }
 
-func (a *app) fpsMeter(c *ui.Context) {
-	if !a.cfg.Appearance.ShowFPS {
-		return
-	}
-	ui.Box(c).Absolute().Fill().PassThrough().Draw(func(p *ui.Painter, _ ui.Rect) {
-		// Keep requesting frames independently of GTK's sometimes stale 60 Hz
-		// frame-clock rate; the compositor still presents at the display rate.
-		p.AnimationFrame()
-		p.Accelerated()
-		a.fpsMu.Lock()
-		a.fpsAccelerated = p.Accelerated()
-		a.fpsMu.Unlock()
-		a.recordFPSFrame(p.Now())
+func (a *app) fpsMeter() {
+	ui.Show(func() bool {
+		a.cfgRev.Get()
+		return a.cfg.Appearance.ShowFPS
+	}, func() {
+		ui.Box().Style(s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill)).PassThrough(true).Draw(func(p *ui.Painter, _ ui.Rect) {
+			// Keep requesting frames independently of GTK's sometimes stale 60 Hz
+			// frame-clock rate; the compositor still presents at the display rate.
+			p.AnimationFrame()
+			a.fpsMu.Lock()
+			a.fpsAccelerated = p.Accelerated()
+			a.fpsMu.Unlock()
+			a.recordFPSFrame(p.Now())
+		})
 	})
 }
 
@@ -138,29 +141,58 @@ func (a *app) fpsSamplesCopy() []fpsSample {
 	return append([]fpsSample(nil), a.fpsSamples...)
 }
 
-func (a *app) fpsDebugView(c *ui.Context) {
-	c.SetTheme(kit.Theme())
-	c.After(100 * time.Millisecond)
-	samples := a.fpsSamplesCopy()
-	latest := fpsSample{}
-	if len(samples) > 0 {
-		latest = samples[len(samples)-1]
-	}
-	a.fpsMu.Lock()
-	accelerated := a.fpsAccelerated
-	a.fpsMu.Unlock()
-	ui.Column(c).Fill().Padding(5).Gap(3).Background(kit.Surface).DragWindow().Children(func() {
-		ui.Row(c).FillWidth().Height(15).AlignItems(ui.Center).Gap(6).Children(func() {
-			kit.Label(c, fmt.Sprintf("FPS %.1f", latest.fps), kit.Strong)
-			kit.Label(c, fmt.Sprintf("%.1f ms", latest.frame), kit.Caption).TextColor(kit.Text.Alpha(.72))
-			kit.Label(c, map[bool]string{true: "GPU", false: "CPU"}[accelerated], kit.Caption).TextColor(kit.Text.Alpha(.72))
+func (a *app) fpsDebugView() {
+	c := ui.Current()
+	ui.Effect(func() { c.SetTheme(kit.Theme()) })
+	var tick func()
+	tick = func() {
+		a.fpsCancel = c.After(100*time.Millisecond, func() {
+			if a.fpsWindow == nil || a.ctx.Err() != nil {
+				return
+			}
+			a.bump(a.fpsRev)
+			tick()
 		})
-		fpsChart(c, samples)
+	}
+	tick()
+	ui.OnCleanup(func() {
+		if a.fpsCancel != nil {
+			a.fpsCancel()
+			a.fpsCancel = nil
+		}
+	})
+
+	latest := ui.NewMemo(func() fpsSample {
+		a.fpsRev.Get()
+		samples := a.fpsSamplesCopy()
+		if len(samples) > 0 {
+			return samples[len(samples)-1]
+		}
+		return fpsSample{}
+	})
+	accelerated := func() string {
+		a.fpsRev.Get()
+		a.fpsMu.Lock()
+		acc := a.fpsAccelerated
+		a.fpsMu.Unlock()
+		if acc {
+			return "GPU"
+		}
+		return "CPU"
+	}
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(5), s.Gap(3), s.Background(kit.Surface)).DragWindow().Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Height(15), s.Align(s.Center), s.Gap(6)).Children(func() {
+			kit.Label(func() string { return fmt.Sprintf("FPS %.1f", latest.Get().fps) }, kit.Strong)
+			kit.Label(func() string { return fmt.Sprintf("%.1f ms", latest.Get().frame) }, kit.Caption).Style(s.TextColor(kit.Text.Alpha(.72)))
+			kit.Label(accelerated, kit.Caption).Style(s.TextColor(kit.Text.Alpha(.72)))
+		})
+		a.fpsChart()
 	})
 }
 
-func fpsChart(c *ui.Context, samples []fpsSample) {
-	ui.Box(c).Grow(1).MinHeight(90).FillWidth().Background(kit.InsetColor).Border(1, kit.LineColor).Radius(kit.RadiusM).Padding(4).Draw(func(p *ui.Painter, r ui.Rect) {
+func (a *app) fpsChart() {
+	chart := ui.Box().Style(s.Grow(1), s.MinHeight(90), s.Width(s.Fill), s.Background(kit.InsetColor), s.BorderWidth(1), s.BorderColor(kit.LineColor), s.Radius(kit.RadiusM), s.Padding(4)).Draw(func(p *ui.Painter, r ui.Rect) {
+		samples := a.fpsSamplesCopy()
 		if r.W <= 0 || r.H <= 0 {
 			return
 		}
@@ -197,6 +229,7 @@ func fpsChart(c *ui.Context, samples []fpsSample) {
 			p.Line(plot.X, y, plot.X+plot.W, y, 1, gridColor)
 		}
 		fontSize := kit.FontPx(kit.Caption)
+		textStyle := s.Of(s.FontSize(fontSize))
 		labelColor := kit.Text.Alpha(.68)
 		for i := 0; i <= 4; i++ {
 			value := minValue + (maxValue-minValue)*float64(4-i)/4
@@ -209,7 +242,7 @@ func fpsChart(c *ui.Context, samples []fpsSample) {
 			default:
 				y -= fontSize / 2
 			}
-			p.Text(r.X, y, fmt.Sprintf("%.0f", value), fontSize, labelColor)
+			p.Text(p.ShapeText(fmt.Sprintf("%.0f", value), textStyle, 0), r.X, y, labelColor)
 		}
 		if len(samples) == 0 {
 			return
@@ -224,14 +257,19 @@ func fpsChart(c *ui.Context, samples []fpsSample) {
 		p.StrokePolyline(points, 3, kit.AccentText)
 		for i, label := range []string{"-10s", "-5s", "now"} {
 			x := plot.X + plot.W*float32(i)/2
-			labelWidth := kit.TextWidth(c, label, kit.Caption)
+			layout := p.ShapeText(label, textStyle, 0)
 			switch i {
 			case 1:
-				x -= labelWidth / 2
+				x -= layout.Width / 2
 			case 2:
-				x -= labelWidth
+				x -= layout.Width
 			}
-			p.Text(x, plot.Y+plot.H+2, label, fontSize, labelColor)
+			p.Text(layout, x, plot.Y+plot.H+2, labelColor)
 		}
+	})
+	ui.Effect(func() {
+		a.fpsRev.Get()
+		kit.Theme()
+		chart.Repaint()
 	})
 }

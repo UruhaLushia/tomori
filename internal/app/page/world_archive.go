@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/UruhaLushia/tomori/internal/kit"
@@ -27,86 +28,140 @@ type WorldArchiveActions struct {
 	Drop                      func([]string)
 }
 
-func WorldArchive(c *ui.Context, data *WorldArchiveData, actions WorldArchiveActions) {
-	if !data.Open {
-		return
+func WorldArchive(data func() *WorldArchiveData, actions WorldArchiveActions) {
+	open := dialogOpen(func() bool { return data().Open }, actions.Close)
+	nameSig, _ := bindReader(func() string { return data().Name }, func(v string) { data().Name = v }, nil)
+	commit := func() { ui.Untrack(data).Name = nameSig.Peek() }
+	doSave := func() {
+		commit()
+		if actions.Save != nil {
+			actions.Save()
+		}
 	}
-	c.Key("world-archive")
-	dialog := kit.Dialog(c, &data.Open, kit.DialogS, func(back, panel ui.Element) {
-		panel.Children(func() {
-			title, confirm := locales.ImportWorld(), locales.Import()
-			switch data.Mode {
-			case "backup":
-				title, confirm = locales.BackUpWorld(), locales.CreateBackup()
-			case "restore":
-				title, confirm = locales.RestoreWorld(), locales.RestoreAsANewWorld()
+	busyFn := func() bool { return data().Busy }
+	dragOver := ui.NewSignal(false)
+
+	kit.Dialog(open, kit.DialogS, func(_, panel ui.Element) {
+		panel.Key("world-archive").Style(
+			s.When(func() bool { return dragOver.Get() && !data().Busy }, s.BorderWidth(1), s.BorderColor(kit.Accent)),
+		).OnFileDragOver(func(over bool) {
+			if ui.Untrack(data).Busy {
+				dragOver.Set(false)
+				return
 			}
-			kit.DialogHeader(c, title, actions.Close)
-			kit.Label(c, data.Source, kit.Body).TextColor(kit.Muted).MaxLines(1).Ellipsis("…")
-			if data.Mode != "backup" {
-				ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-					label := data.Path
-					if label == "" {
-						label = locales.ChooseWorldArchive()
-						if data.Mode == "directory" {
-							label = locales.ChooseWorldFolder()
+			dragOver.Set(over)
+		}).OnFileDrop(func(paths []string) {
+			dragOver.Set(false)
+			if !ui.Untrack(data).Busy && len(paths) > 0 && actions.Drop != nil {
+				actions.Drop(paths)
+			}
+		})
+
+		panel.Children(func() {
+			ui.DynamicOn(func() string { return data().Mode }, func(mode string) {
+				title := locales.ImportWorld()
+				switch mode {
+				case "backup":
+					title = locales.BackUpWorld()
+				case "restore":
+					title = locales.RestoreWorld()
+				}
+				kit.DialogHeader(title, actions.Close)
+			})
+			kit.Line(func() string { return data().Source }, kit.Body).Style(s.TextColor(kit.Muted))
+			ui.Show(func() bool { return data().Mode != "backup" }, func() {
+				ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Center)).Children(func() {
+					labelFn := func() string {
+						d := data()
+						if d.Path != "" {
+							return d.Path
+						}
+						if d.Mode == "directory" {
+							return locales.ChooseWorldFolder()
+						}
+						return locales.ChooseWorldArchive()
+					}
+					kit.Label(labelFn, kit.Body).Style(s.TextColor(kit.Muted), s.Grow(1), s.MinWidth(0), s.MaxLines(2), s.Ellipsis("…"), s.NoWrap(false)).Tooltip(func() string { return data().Path })
+					kit.Button(locales.Browse(), actions.Browse).Disabled(busyFn)
+				})
+			})
+			ui.DynamicOn(func() int {
+				d := data()
+				if d.Loading {
+					return 1
+				}
+				if d.Info.Path != "" {
+					return 2
+				}
+				return 0
+			}, func(state int) {
+				switch state {
+				case 1:
+					ui.Box().Style(s.Width(s.Fill), s.Height(64), s.Align(s.Center), s.Justify(s.Center)).Children(func() { ui.Spinner() })
+				case 2:
+					ui.Show(func() bool { return data().Mode == "backup" }, func() {
+						kit.Label(func() string { return data().Info.World.Name }, kit.Body).Style(s.MaxLines(2), s.Ellipsis("…"), s.NoWrap(false))
+						kit.Line(func() string { return filepath.Join(data().Root, "backups", "worlds") }, kit.Body).Style(s.TextColor(kit.Muted))
+					}, func() {
+						kit.Input(nameSig).Placeholder(locales.WorldName()).OnChange(commit).OnSubmit(doSave).Style(s.Width(s.Fill)).Label(locales.WorldName()).Disabled(busyFn)
+					})
+					kit.Line(func() string {
+						info := data().Info
+						metadata := fmt.Sprintf(locales.Files(), info.Files, storage.Size(info.Bytes))
+						if info.World.Version != "" {
+							metadata = info.World.Version + " · " + metadata
+						}
+						return metadata
+					}, kit.Body).Style(s.TextColor(kit.Muted))
+					ui.Show(func() bool { return data().Result == "" }, func() {
+						SpaceSummary(func() SpaceData { return data().Space })
+					})
+				}
+			})
+			ui.Show(func() bool { return data().Result != "" }, func() {
+				kit.Label(func() string { return data().Result }, kit.Body).Style(s.TextColor(kit.Muted), s.MaxLines(2), s.Ellipsis("…"), s.NoWrap(false))
+			})
+			ui.Show(func() bool { return data().Error != "" }, func() {
+				kit.ErrorText(func() string { return data().Error }).Style(s.MaxLines(3), s.Ellipsis("…"))
+			})
+			ui.Show(busyFn, func() {
+				ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+					ui.Spinner().Style(s.Width(16), s.Height(16))
+					kit.Label(func() string {
+						d := data()
+						return fmt.Sprintf(locales.Files(), d.Files, storage.Size(uint64(max(0, d.Done))))
+					}, kit.Body).Style(s.TextColor(kit.Muted))
+				})
+				ui.Show(func() bool { return data().Total > 0 }, func() {
+					kit.Progress(func() float64 {
+						d := data()
+						if d.Total <= 0 {
+							return 0
+						}
+						return min(1, float64(d.Done)/float64(d.Total))
+					}).Style(s.Width(s.Fill), s.Height(4))
+				})
+			})
+			kit.DialogFooter(func() {
+				ui.Show(func() bool { return data().Result != "" }, func() {
+					kit.Button(locales.OpenFolder(), actions.Open)
+				}, func() {
+					confirmFn := func() string {
+						switch data().Mode {
+						case "backup":
+							return locales.CreateBackup()
+						case "restore":
+							return locales.RestoreAsANewWorld()
+						default:
+							return locales.Import()
 						}
 					}
-					kit.Label(c, label, kit.Body).TextColor(kit.Muted).Grow(1).MinWidth(0).MaxLines(2).Ellipsis("…").Wrap().Tooltip(data.Path)
-					kit.Button(c, locales.Browse(), actions.Browse).Disabled(data.Busy)
+					kit.Primary(confirmFn, doSave).Disabled(func() bool {
+						d := data()
+						return d.Busy || d.Loading || d.Info.Path == "" || d.Space.Blocked() || d.Mode != "backup" && strings.TrimSpace(nameSig.Get()) == ""
+					})
 				})
-				if !data.Busy {
-					if panel.FileDragOver() {
-						panel.Border(1, kit.Accent)
-					}
-					if paths := panel.DroppedFiles(); len(paths) > 0 {
-						actions.Drop(paths)
-					}
-				}
-			}
-			if data.Loading {
-				ui.Box(c).FillWidth().Height(64).Center().Children(func() { ui.Spinner(c) })
-			} else if data.Info.Path != "" {
-				if data.Mode == "backup" {
-					kit.Label(c, data.Info.World.Name, kit.Body).MaxLines(2).Ellipsis("…").Wrap()
-					kit.Label(c, filepath.Join(data.Root, "backups", "worlds"), kit.Body).TextColor(kit.Muted).MaxLines(1).Ellipsis("…")
-				} else {
-					kit.Input(c, &data.Name).FillWidth().Placeholder(locales.WorldName()).Label(locales.WorldName()).Disabled(data.Busy).OnSubmit(actions.Save)
-				}
-				metadata := fmt.Sprintf(locales.Files(), data.Info.Files, storage.Size(data.Info.Bytes))
-				if data.Info.World.Version != "" {
-					metadata = data.Info.World.Version + " · " + metadata
-				}
-				kit.Label(c, metadata, kit.Body).TextColor(kit.Muted).MaxLines(1).Ellipsis("…")
-				if data.Result == "" {
-					SpaceSummary(c, data.Space)
-				}
-			}
-			if data.Result != "" {
-				kit.Label(c, data.Result, kit.Body).TextColor(kit.Muted).MaxLines(2).Ellipsis("…").Wrap()
-			}
-			if data.Error != "" {
-				kit.ErrorText(c, data.Error).MaxLines(3).Ellipsis("…")
-			}
-			if data.Busy {
-				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Spinner(c).Size(16, 16)
-					kit.Label(c, fmt.Sprintf(locales.Files(), data.Files, storage.Size(uint64(max(0, data.Done)))), kit.Body).TextColor(kit.Muted)
-				})
-				if data.Total > 0 {
-					kit.Progress(c, min(1, float64(data.Done)/float64(data.Total))).FillWidth().Height(4)
-				}
-			}
-			kit.DialogFooter(c, func() {
-				if data.Result != "" {
-					kit.Button(c, locales.OpenFolder(), actions.Open)
-				} else {
-					kit.Primary(c, confirm, actions.Save).Disabled(data.Busy || data.Loading || data.Info.Path == "" || data.Space.Blocked() || data.Mode != "backup" && strings.TrimSpace(data.Name) == "")
-				}
 			})
 		})
 	})
-	if dialog.Dismissed() {
-		actions.Close()
-	}
 }

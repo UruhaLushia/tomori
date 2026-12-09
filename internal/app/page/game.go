@@ -1,6 +1,7 @@
 package page
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/UruhaLushia/tomori/internal/config"
@@ -10,33 +11,44 @@ import (
 )
 
 type Game struct {
-	memoryValue     float64
-	memoryModel     int
-	memoryInput     integerSetting
-	width, height   integerSetting
-	resolution      [2]int
-	execution       config.Execution
-	executionRead   bool
-	executionError  string
-	executionLocale string
-	commandTimeout  integerSetting
+	memoryInput    integerSetting
+	width, height  integerSetting
+	commandTimeout integerSetting
 }
 
-func (p *Game) View(c *ui.Context, cfg *config.Config, memory systeminfo.Memory, memoryError string, save func()) {
-	ui.Column(c).FillWidth().Shrink(0).Gap(kit.S24).Children(func() { p.settings(c, cfg, memory, memoryError, true, save) })
+func readRev(rev *ui.Signal[uint64]) {
+	if rev != nil {
+		rev.Get()
+	}
 }
 
-func (p *Game) settings(c *ui.Context, cfg *config.Config, memory systeminfo.Memory, memoryError string, isolation bool, save func()) {
-	p.performanceSettings(c, &cfg.Game, memory, memoryError, save)
-	p.windowSettings(c, &cfg.Game, save)
-	kit.Group(c, locales.MoreOptions(), func() {
-		if isolation {
-			kit.SettingRow(c, locales.VersionIsolation(), locales.KeepSavesAndSettingsSeparatePerVersion(), func() { kit.Switch(c, &cfg.Game.Isolate).OnChange(save) })
-			kit.Divider(c)
-		}
-		kit.SettingRow(c, locales.ExtraJvmArguments(), "", func() {
-			kit.Input(c, &cfg.Game.ExtraJVM).Placeholder("-XX:+UseG1GC").Width(kit.W(260)).OnChange(save)
+func (p *Game) View(cfg *config.Config, rev *ui.Signal[uint64], memory func() (systeminfo.Memory, string), save func()) {
+	ui.Column().Style(s.Width(s.Fill), s.NoShrink(true), s.Gap(kit.S24)).Children(func() {
+		p.settings(func() *config.Config { return cfg }, rev, memory, func() bool { return true }, save)
+	})
+}
+
+func (p *Game) settings(cfg func() *config.Config, rev *ui.Signal[uint64], memory func() (systeminfo.Memory, string), isolation func() bool, save func()) {
+	p.performanceSettings(cfg, rev, memory, save)
+	p.windowSettings(cfg, rev, save)
+	kit.Group(locales.MoreOptions(), func() {
+		ui.Show(isolation, func() {
+			isolate, commitIsolate := bindReader(func() bool {
+				readRev(rev)
+				return cfg().Game.Isolate
+			}, func(v bool) { cfg().Game.Isolate = v }, save)
+			kit.SettingRow(locales.VersionIsolation(), locales.KeepSavesAndSettingsSeparatePerVersion(), func() {
+				kit.Switch(isolate).OnChange(commitIsolate)
+			})
+			kit.Divider()
+		})
+		extraJVM, commitJVM := bindReader(func() string {
+			readRev(rev)
+			return cfg().Game.ExtraJVM
+		}, func(v string) { cfg().Game.ExtraJVM = v }, save)
+		kit.SettingRow(locales.ExtraJvmArguments(), "", func() {
+			kit.Input(extraJVM).Placeholder("-XX:+UseG1GC").OnChange(commitJVM).Style(s.Width(kit.W(260)))
 		})
 	})
-	p.executionSettings(c, &cfg.Game.Execution, save)
+	p.executionSettings(cfg, rev, save)
 }

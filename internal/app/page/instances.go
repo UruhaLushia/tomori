@@ -2,8 +2,11 @@ package page
 
 import (
 	"fmt"
+	"reflect"
+	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/UruhaLushia/tomori/internal/config"
@@ -86,71 +89,102 @@ type InstancesActions struct {
 }
 
 type Instances struct {
-	selected           string
-	installAction      string
-	grid               ui.GridState
-	libraryRows        ui.ListState
-	reorder            instanceReorder
-	tab                string
-	tabIndex           int
-	tabForward         bool
-	tabStrip           kit.ScrollTabsState
-	files              ui.ListState
-	serverList         ui.ListState
-	serverMembers      int
-	serverMembersOpen  bool
-	gallery            ui.GridState
-	worldPath          string
-	detail             bool
-	inline             bool
-	viewMode           int
-	resources          Resources
-	query, filterQuery string
-	filterSource       *minecraft.Instance
-	filterCount        int
-	filtered           []minecraft.Instance
-	revealKey          string
+	selected          *ui.Signal[string]
+	installAction     *ui.Signal[string]
+	reorder           instanceReorder
+	tab               *ui.Signal[string]
+	tabIndex          *ui.Signal[int]
+	tabForward        *ui.Signal[bool]
+	tabStrip          kit.ScrollTabsState
+	serverMembers     *ui.Signal[int]
+	serverMembersOpen *ui.Signal[bool]
+	worldPath         *ui.Signal[string]
+	detail            *ui.Signal[bool]
+	inline            *ui.Signal[bool]
+	viewMode          *ui.Signal[int]
+	resources         Resources
+	query             *ui.Signal[string]
+	filterQuery       string
+	filterSource      *minecraft.Instance
+	filterCount       int
+	filtered          []minecraft.Instance
+	revealKey         *ui.Signal[string]
+	gridEl            ui.Element
+}
+
+func (p *Instances) init() {
+	if p.selected != nil {
+		return
+	}
+	p.selected = ui.NewSignal("")
+	p.installAction = ui.NewSignal("")
+	p.tab = ui.NewSignal("")
+	p.tabIndex = ui.NewSignal(0)
+	p.tabForward = ui.NewSignal(false)
+	p.serverMembers = ui.NewSignal(0)
+	p.serverMembersOpen = ui.NewSignal(false)
+	p.worldPath = ui.NewSignal("")
+	p.detail = ui.NewSignal(false)
+	p.inline = ui.NewSignal(false)
+	p.viewMode = ui.NewSignal(0)
+	p.query = ui.NewSignal("")
+	p.revealKey = ui.NewSignal("")
+	p.reorder.init()
 }
 
 func (p *Instances) Selected(installed []minecraft.Instance) (minecraft.Instance, bool) {
+	p.init()
+	sel := p.selected.Peek()
 	for _, v := range installed {
-		if v.Key() == p.selected {
+		if v.Key() == sel {
 			return v, true
 		}
 	}
 	if len(installed) == 0 {
-		p.detail = false
+		p.detail.Set(false)
 		return minecraft.Instance{}, false
 	}
 	p.selectInstance(installed[0].Key())
 	return installed[0], true
 }
 
-func (p *Instances) DetailOpen() bool { return p.detail }
+func (p *Instances) DetailOpen() bool {
+	p.init()
+	return p.detail.Peek()
+}
 
 func (p *Instances) SetViewMode(mode int, hasInstances bool) {
-	if p.viewMode != mode {
+	p.init()
+	if p.viewMode.Peek() != mode {
 		p.reorder.cancel()
-		p.grid = ui.GridState{}
-		p.viewMode = mode
+		p.viewMode.Set(mode)
 	}
-	p.inline = mode == 0
-	if p.inline && hasInstances {
-		p.detail = true
+	inline := mode == 0
+	p.inline.Set(inline)
+	if inline && hasInstances {
+		p.detail.Set(true)
 	}
 }
 
-func (p *Instances) CanGoBack() bool { return p.detail && !p.inline }
+func (p *Instances) CanGoBack() bool {
+	p.init()
+	return p.detail.Peek() && !p.inline.Peek()
+}
 
-func (p *Instances) Reveal(key string) { p.revealKey = key }
+func (p *Instances) Reveal(key string) {
+	p.init()
+	p.revealKey.Set(key)
+}
 
 func (p *Instances) CloseDetail() {
-	p.detail = false
-	p.worldPath = ""
-	p.serverMembersOpen = false
+	p.init()
+	p.detail.Set(false)
+	p.worldPath.Set("")
+	p.serverMembersOpen.Set(false)
 }
 
 func (p *Instances) CancelInteractions() {
+	p.init()
 	p.reorder.cancel()
 }
 
@@ -162,112 +196,151 @@ func (p *Instances) leaveDetail(actions InstancesActions) {
 }
 
 func (p *Instances) Open(key string) {
+	p.init()
 	p.reorder.cancel()
-	p.detail = true
+	p.detail.Set(true)
 	p.selectInstance(key)
 }
 
 func (p *Instances) selectInstance(key string) {
-	if p.selected != key {
+	p.init()
+	if p.selected.Peek() != key {
 		p.reorder.cancel()
-		p.worldPath = ""
-		p.selected, p.tab, p.tabIndex = key, "", 0
+		p.worldPath.Set("")
+		p.selected.Set(key)
+		p.tab.Set("")
+		p.tabIndex.Set(0)
 		p.tabStrip = kit.ScrollTabsState{}
 		p.tabStrip.Reveal(0)
-		p.files = ui.ListState{}
-		p.gallery = ui.GridState{}
-		p.serverMembersOpen = false
+		p.serverMembersOpen.Set(false)
 	}
 }
 
 func (p *Instances) OpenRecent(key, path string, server bool) {
 	p.Open(key)
-	p.tab, p.tabIndex = "worlds", 1
+	tab, idx := "worlds", 1
 	if server {
-		p.tab, p.tabIndex = "servers", 6
+		tab, idx = "servers", 6
 	}
-	p.tabStrip.Reveal(p.tabIndex)
-	p.worldPath = path
+	p.tab.Set(tab)
+	p.tabIndex.Set(idx)
+	p.tabStrip.Reveal(idx)
+	p.worldPath.Set(path)
 }
 
-func (p *Instances) ServersOpen() bool { return p.detail && p.tab == "servers" }
+func (p *Instances) ServersOpen() bool {
+	p.init()
+	return p.detail.Peek() && p.tab.Peek() == "servers"
+}
 
 func (p *Instances) ShowServerMembers(index int) {
-	p.serverMembers, p.serverMembersOpen = index, true
+	p.init()
+	p.serverMembers.Set(index)
+	p.serverMembersOpen.Set(true)
 }
 
 func (p *Instances) ResourceKind() resource.Kind {
-	if !p.detail {
+	p.init()
+	if !p.detail.Peek() {
 		return ""
 	}
-	return resource.Kind(p.tab)
+	return resource.Kind(p.tab.Peek())
 }
 
-func (p *Instances) ReleaseResources() { p.resources = Resources{} }
+func (p *Instances) ReleaseResources() { p.resources.Reset() }
 
-func (p *Instances) ReleaseMedia() { p.gallery, p.worldPath = ui.GridState{}, "" }
+func (p *Instances) ReleaseMedia() {
+	p.init()
+	p.worldPath.Set("")
+}
 
-func (p *Instances) View(c *ui.Context, data InstancesData, actions InstancesActions) {
-	pad := kit.Pad(c)
-	ui.Column(c).Fill().MinWidth(0).MinHeight(0).Padding(pad, pad, 0, pad).Gap(kit.Gap(c)).Children(func() {
-		p.view(c, data, actions)
+func (p *Instances) View(data func() InstancesData, actions InstancesActions) {
+	p.init()
+	pad := kit.Pad()
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0), s.Padding(pad, pad, 0, pad), s.Gap(kit.Gap())).Children(func() {
+		p.view(data, actions)
 	})
-	if p.tab == "servers" && data.Servers != nil {
-		p.serverMembersDialog(c, data.Servers)
-	}
+	ui.Show(func() bool {
+		return p.tab.Get() == "servers" && data().Servers != nil
+	}, func() {
+		p.serverMembersDialog(func() *ServersData { return data().Servers })
+	})
 }
 
-func (p *Instances) view(c *ui.Context, data InstancesData, actions InstancesActions) {
-	installed := data.Installed
-	if len(installed) == 0 {
-		p.detail = false
+func (p *Instances) view(data func() InstancesData, actions InstancesActions) {
+	ui.Watch(func() bool { return len(data().Installed) == 0 }, func(empty, _ bool) {
+		if empty && p.detail.Peek() {
+			p.detail.Set(false)
+		}
+	})
+
+	type viewKey struct {
+		detail   bool
+		viewMode int
+		inline   bool
 	}
-	if p.detail && !p.inline {
-		c.Key("instance-detail")
-		c.OnShortcut(0, ui.KeyEscape, func() { p.leaveDetail(actions) })
-		kit.SlideMotion(ui.Column(c).Fill().MinWidth(0).MinHeight(0), true).Children(func() {
-			p.instanceDetail(c, installed, data, actions)
-		})
-	} else {
-		c.Key("instance-list:" + fmt.Sprint(p.viewMode))
-		kit.SlideMotion(ui.Column(c).Fill().MinWidth(0).MinHeight(0).Gap(kit.Gap(c)), false).Children(func() {
-			if p.inline {
-				if len(installed) == 0 {
-					kit.EmptyState(c, kit.Cube, locales.NoGameInstances(), locales.CreateAnInstanceOrImportAModpackToGetStarted(), func() {
-						kit.Primary(c, locales.NewInstance(), actions.New)
-					})
-					return
-				}
-				visible := p.filterInstances(installed)
-				p.inlineLibrary(c, visible, installed, data, actions)
-				return
-			}
-			kit.PageHeader(c, locales.Library(), fmt.Sprintf(locales.Instances(), len(installed)), nil, func() {
-				searchWidth := float32(220)
-				if kit.Compact(c) {
-					searchWidth = 160
-				}
-				kit.SearchInput(c, &p.query, locales.SearchInstances()).Width(searchWidth)
-				p.viewSwitcher(c, data, actions)
-				kit.IconButton(c, kit.Refresh, false, actions.Refresh).Label(locales.RefreshInstances())
-				p.installMenu(c, data.Busy, actions.New, actions.Import, actions.BrowsePacks)
+	ui.DynamicOn(func() viewKey {
+		d := data()
+		return viewKey{
+			detail:   p.detail.Get() && !p.inline.Get() && len(d.Installed) > 0,
+			viewMode: p.viewMode.Get(),
+			inline:   p.inline.Get(),
+		}
+	}, func(vk viewKey) {
+		if vk.detail {
+			ui.Shortcut(0, ui.KeyEscape, func() { p.leaveDetail(actions) })
+			kit.SlideMotion(ui.Column().Key("instance-detail").Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0)), true).Children(func() {
+				p.instanceDetail(func() []minecraft.Instance { return data().Installed }, data, actions)
 			})
-			if len(installed) == 0 {
-				kit.EmptyState(c, kit.Cube, locales.NoGameInstances(), locales.CreateAnInstanceOrImportAModpackToGetStarted(), func() {
-					kit.Primary(c, locales.NewInstance(), actions.New)
+			return
+		}
+		kit.SlideMotion(ui.Column().Key("instance-list:"+fmt.Sprint(vk.viewMode)).Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0), s.Gap(kit.Gap())), false).Children(func() {
+			if vk.inline {
+				ui.Show(func() bool { return len(data().Installed) == 0 }, func() {
+					kit.EmptyState(kit.Cube, locales.NoGameInstances(), locales.CreateAnInstanceOrImportAModpackToGetStarted(), func() {
+						kit.Primary(locales.NewInstance(), actions.New)
+					})
+				}, func() {
+					p.inlineLibrary(data, actions)
 				})
 				return
 			}
-			visible := p.filterInstances(installed)
-			if len(visible) == 0 {
-				kit.EmptyState(c, nil, locales.NoMatchingInstances(), "", nil)
-				return
-			}
-			p.instanceList(c, visible, data, actions)
+			kit.PageHeader(locales.Library(), func() string { return fmt.Sprintf(locales.Instances(), len(data().Installed)) }, nil, func() {
+				kit.SearchInput(p.query, locales.SearchInstances()).Style(s.Width(func() s.Length {
+					if kit.Compact() {
+						return s.Px(160)
+					}
+					return s.Px(220)
+				}))
+				p.viewSwitcher(data, actions)
+				kit.IconButton(kit.Refresh, false, actions.Refresh).Label(locales.RefreshInstances())
+				p.installMenu(func() bool { return data().Busy }, actions.New, actions.Import, actions.BrowsePacks)
+			})
+			ui.DynamicOn(func() int {
+				installed := data().Installed
+				if len(installed) == 0 {
+					return 0
+				}
+				if len(p.filterInstances(installed)) == 0 {
+					return 1
+				}
+				return 2
+			}, func(state int) {
+				switch state {
+				case 0:
+					kit.EmptyState(kit.Cube, locales.NoGameInstances(), locales.CreateAnInstanceOrImportAModpackToGetStarted(), func() {
+						kit.Primary(locales.NewInstance(), actions.New)
+					})
+				case 1:
+					kit.EmptyState(nil, locales.NoMatchingInstances(), "", nil)
+				case 2:
+					p.instanceList(func() []minecraft.Instance { return p.filterInstances(data().Installed) }, data, actions)
+				}
+			})
 		})
-	}
-	p.screenshotPreview(c, data, actions)
-	p.worldPreview(c, data, actions)
+	})
+	p.screenshotPreview(data, actions)
+	p.worldPreview(data, actions)
 }
 
 type instanceCardMotionKey struct {
@@ -276,175 +349,320 @@ type instanceCardMotionKey struct {
 	generation uint64
 }
 
-func (p *Instances) inlineLibrary(c *ui.Context, visible, installed []minecraft.Instance, data InstancesData, actions InstancesActions) {
-	previous := p.selected
-	if len(visible) > 0 {
-		p.Selected(visible)
-	}
-	if p.selected != previous {
-		c.After(0)
-	}
-	listWidth := float32(248)
-	if kit.Compact(c) {
-		listWidth = 200
-	}
-	ui.Row(c).Grow(1).FillWidth().MinHeight(0).Gap(kit.ColGap(c)).AlignItems(ui.Stretch).Children(func() {
-		ui.Column(c).Width(listWidth).Shrink(0).FillHeight().MinHeight(0).Gap(kit.S12).Children(func() {
-			ui.Row(c).FillWidth().Height(kit.ControlH()).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
-				kit.SearchInput(c, &p.query, locales.SearchInstances()).Grow(1).MinWidth(0)
-				kit.IconButton(c, kit.Grid, false, func() {
+type instanceListRow struct {
+	index int
+	cols  int
+	last  bool
+	items []minecraft.Instance
+}
+
+func (p *Instances) inlineLibrary(data func() InstancesData, actions InstancesActions) {
+	visibleFn := func() []minecraft.Instance { return p.filterInstances(data().Installed) }
+	ui.Watch(func() string {
+		visible := visibleFn()
+		if len(visible) == 0 {
+			return p.selected.Get()
+		}
+		sel := p.selected.Get()
+		for _, v := range visible {
+			if v.Key() == sel {
+				return sel
+			}
+		}
+		return visible[0].Key()
+	}, func(want, _ string) {
+		if want != "" && p.selected.Peek() != want {
+			p.selectInstance(want)
+		}
+	})
+
+	ui.Row().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0), s.Gap(kit.ColGap()), s.Align(s.Stretch)).Children(func() {
+		ui.Column().Style(
+			s.Width(func() s.Length {
+				if kit.Compact() {
+					return s.Px(200)
+				}
+				return s.Px(248)
+			}),
+			s.NoShrink(true), s.Height(s.Fill), s.MinHeight(0), s.Gap(kit.S12),
+		).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Height(kit.ControlH()), s.Gap(8), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+				kit.SearchInput(p.query, locales.SearchInstances()).Style(s.Grow(1), s.MinWidth(0))
+				kit.IconButton(kit.Grid, false, func() {
 					p.reorder.cancel()
-					p.grid = ui.GridState{}
-					p.viewMode, p.inline, p.detail = 1, false, false
-					if data.ViewMode != nil {
-						*data.ViewMode = p.viewMode
+					p.viewMode.Set(1)
+					p.inline.Set(false)
+					p.detail.Set(false)
+					if d := ui.Untrack(data); d.ViewMode != nil {
+						*d.ViewMode = 1
 					}
 					if actions.ViewChanged != nil {
 						actions.ViewChanged()
 					}
-				}).Border(1, kit.LineColor).Label(locales.GridView())
-				p.installMenu(c, data.Busy, actions.New, actions.Import, actions.BrowsePacks)
+				}).Style(s.BorderWidth(1), s.BorderColor(kit.LineColor)).Label(locales.GridView())
+				p.installMenu(func() bool { return data().Busy }, actions.New, actions.Import, actions.BrowsePacks)
 			})
-			ui.Row(c).FillWidth().Height(kit.H(24, kit.Caption)).AlignItems(ui.Center).Shrink(0).Children(func() {
-				kit.Line(c, locales.AllInstances(), kit.Strong).Grow(1)
-				kit.Line(c, fmt.Sprintf("%d", len(installed)), kit.Caption).TextColor(kit.Muted)
+			ui.Row().Style(s.Width(s.Fill), s.Height(kit.H(24, kit.Caption)), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+				kit.Line(locales.AllInstances(), kit.Strong).Style(s.Grow(1))
+				kit.Line(func() string { return fmt.Sprintf("%d", len(data().Installed)) }, kit.Caption).Style(s.TextColor(kit.Muted))
 			})
-			ui.Column(c).Grow(1).FillWidth().MinHeight(0).Children(func() {
-				p.instanceList(c, visible, data, actions)
+			ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
+				p.instanceList(visibleFn, data, actions)
 			})
 		})
-		ui.Box(c).Width(1).Shrink(0).FillHeight().Background(kit.LineSoft)
-		if len(visible) > 0 {
-			p.instanceDetail(c, visible, data, actions)
-		} else {
-			kit.EmptyState(c, nil, locales.NoMatchingInstances(), "", nil).Grow(1)
-		}
+		ui.Box().Style(s.Width(1), s.NoShrink(true), s.Height(s.Fill), s.Background(kit.LineSoft))
+		ui.Show(func() bool { return len(visibleFn()) > 0 }, func() {
+			p.instanceDetail(visibleFn, data, actions)
+		}, func() {
+			kit.EmptyState(nil, locales.NoMatchingInstances(), "", nil).Style(s.Grow(1))
+		})
 	})
 }
 
-func (p *Instances) instanceList(c *ui.Context, installed []minecraft.Instance, data InstancesData, actions InstancesActions) {
-	cols := 1
-	if !p.inline {
-		width := p.grid.Bounds(c).W
-		if width <= 0 {
-			c.After(0)
+func (p *Instances) instanceList(installedFn func() []minecraft.Instance, data func() InstancesData, actions InstancesActions) {
+	inline := p.inline.Peek()
+	gridWidth := ui.NewSignal[float32](0)
+	colsMemo := ui.NewMemo(func() int {
+		if inline {
+			return 1
 		}
-		cols = max(1, int((width+8)/(kit.W(kit.CellMinWidth)+8)))
-	}
-	rows := (len(installed) + cols - 1) / cols
-	p.prepareInstanceReorder(c, installed, actions.Reorder != nil)
-	if p.revealKey != "" {
-		for index, instance := range installed {
-			if instance.Key() == p.revealKey {
-				p.libraryRows.ScrollTo(index/cols, ui.Center)
-				p.revealKey = ""
-				break
-			}
+		w := gridWidth.Get()
+		if w <= 0 {
+			return 1
 		}
-	}
-	preview := p.reorder.preview
-	geometry := p.reorder.geometry(c, kit.CellH())
-	oldSlots := append([]instanceSlot(nil), p.reorder.slots...)
-	p.reorder.slots = p.reorder.slots[:0]
-	p.reorder.passthrough = p.reorder.passthrough[:0]
-	var insertionTarget ui.Element
-	c.Key("instance-grid")
-	grid := ui.List(c, &p.libraryRows, rows).Grow(1).FillWidth().MinHeight(0).Bind(&p.grid.Handle).ItemKey(func(i int) any {
-		return installed[i*cols].Key()
-	}).Scrollbars(false).Rows(func(item ui.ListRow) {
-		c := item.Context
-		start, end := item.Index*cols, min((item.Index+1)*cols, len(installed))
-		gap, height, bottom := float32(8), kit.CellH(), float32(8)
-		if item.Index+1 == rows {
-			bottom = 0
+		return max(1, int((w+8)/(kit.W(kit.CellMinWidth)+8)))
+	})
+	rowsMemo := ui.NewMemoFunc(func() []instanceListRow {
+		installed := installedFn()
+		cols := max(1, colsMemo.Get())
+		n := (len(installed) + cols - 1) / cols
+		rows := make([]instanceListRow, 0, n)
+		for i := range n {
+			start, end := i*cols, min((i+1)*cols, len(installed))
+			rows = append(rows, instanceListRow{
+				index: i,
+				cols:  cols,
+				last:  i+1 == n,
+				items: installed[start:end],
+			})
 		}
-		if p.inline {
-			gap, height, bottom = 0, kit.RowDoubleH(), 0
-		}
-		ui.Row(c).FillWidth().Height(height).Margin(0, 0, bottom, 0).Gap(gap).Children(func() {
-			for i := start; i < end; i++ {
-				v := installed[i]
-				if actions.LoadIcon != nil {
-					actions.LoadIcon(v)
-				}
-				c.Key(v.Key())
-				ui.Box(c).Grow(1).Basis(0).MinWidth(0).Height(height).Children(func() {
-					var slot ui.Element
-					if p.inline {
-						row := kit.RowButton(c, v.Name, v.Key() == p.selected, func() { p.Open(v.Key()) }).Fill().MinWidth(0).Padding(0, 8).Gap(12).Radius(kit.RadiusM)
-						slot = row.Children(func() {
-							p.libraryListBody(c, v, data, &actions, !p.reorder.dragging && (row.Hovered() || row.FocusVisible()))
-						})
-					} else {
-						cell := libraryCellData(v, data)
-						if p.reorder.dragging {
-							cell.Stats = ""
-						}
-						slot = kit.InstanceCell(c, cell, func() { p.Open(v.Key()) }).MinWidth(0)
-						if !p.reorder.dragging && (slot.Hovered() || slot.FocusVisible()) {
-							slot.Children(func() {
-								ui.Box(c).Absolute().Top(8).Right(8).Children(func() { p.quickLaunch(c, v, data, actions) })
-							})
-						}
-					}
-					handle := ui.Local(slot, "reorder-slot", func() ui.Handle { return ui.Handle{} })
-					slot.Bind(handle)
-					p.reorder.slots = append(p.reorder.slots, instanceSlot{i, *handle})
-					offset := geometry.offset(i, preview.destination(i))
-					var from, to ui.Rect
-					for _, old := range oldSlots {
-						if old.index == i {
-							from = old.handle.Bounds(c)
-						}
-						if old.index == preview.destination(i) {
-							to = old.handle.Bounds(c)
-						}
-					}
-					if from.W > 0 && to.W > 0 {
-						offset = ui.Point{X: to.X - from.X, Y: to.Y - from.Y}
-					}
-					animation := kit.LayoutAnimation(kit.MotionMove)
-					slot.AnimatePose(ui.Pose{X: offset.X, Y: offset.Y}, animation).Transition(ui.ElementTransition{Position: true, Animation: &animation, Match: instanceCardMotionKey{p, v.Key(), p.reorder.generation}})
-					if p.reorder.dragging && p.reorder.key == v.Key() {
-						slot.Opacity(0)
-					}
-					if preview.key != "" && i == preview.to {
-						insertionTarget = slot
-					}
-					p.instanceContextMenu(c, slot, v, data, actions)
-				})
-			}
-			for n := end - start; n < cols; n++ {
-				ui.Box(c).Grow(1).Basis(0).MinWidth(0)
-			}
+		return rows
+	}, func(a, b []instanceListRow) bool {
+		return slices.EqualFunc(a, b, func(x, y instanceListRow) bool {
+			return x.index == y.index && x.cols == y.cols && x.last == y.last && reflect.DeepEqual(x.items, y.items)
 		})
 	})
-	p.instanceReorderInput(c, grid, installed, actions)
-	if p.inline {
-		grid.Focusable()
-		move := func(delta int) {
-			if len(installed) == 0 {
+
+	ui.Box().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0), s.Overflow(s.Clip)).Children(func() {
+		list := ui.List(rowsMemo, func(row instanceListRow) string {
+			return row.items[0].Key()
+		}, func(row instanceListRow, _ ui.ListRow) {
+			gap, height, bottom := float32(8), kit.CellH(), float32(8)
+			if row.last {
+				bottom = 0
+			}
+			if inline {
+				gap, height, bottom = 0, kit.RowDoubleH(), 0
+			}
+			ui.Row().Style(s.Width(s.Fill), s.Height(height), s.Margin(0, 0, bottom, 0), s.Gap(gap)).Children(func() {
+				for offsetIdx, v := range row.items {
+					i := row.index*row.cols + offsetIdx
+					v := v
+					if actions.LoadIcon != nil {
+						actions.LoadIcon(v)
+					}
+					var slotEl ui.Element
+					slotBox := ui.Box().Key(v.Key()).Ref(&slotEl).Style(
+						s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(height),
+						s.X(func() float32 {
+							pr := p.reorder.preview.Get()
+							if pr.key == "" {
+								return 0
+							}
+							dest := pr.destination(i)
+							if dest == i {
+								return 0
+							}
+							return p.reorderSlotOffset(i, dest, height, installedFn).X
+						}),
+						s.Y(func() float32 {
+							pr := p.reorder.preview.Get()
+							if pr.key == "" {
+								return 0
+							}
+							dest := pr.destination(i)
+							if dest == i {
+								return 0
+							}
+							return p.reorderSlotOffset(i, dest, height, installedFn).Y
+						}),
+						s.Opacity(func() float32 {
+							if p.reorder.dragging.Get() && p.reorder.key == v.Key() {
+								return 0
+							}
+							return 1
+						}),
+						s.Dynamic(func() s.Attr {
+							return ui.Animate(&ui.Transition{
+								Animation: kit.LayoutAnimation(kit.MotionMove),
+								Position:  true,
+								Pose:      true,
+								Opacity:   true,
+								Match:     instanceCardMotionKey{p, v.Key(), p.reorder.generation.Get()},
+							})
+						}),
+					)
+					p.reorder.slots[v.Key()] = instanceSlot{index: i, key: v.Key(), el: slotEl}
+					ui.OnCleanup(func() { delete(p.reorder.slots, v.Key()) })
+
+					slotBox.Children(func() {
+						onSlotClick := func() {
+							if p.reorder.suppressClick {
+								p.reorder.suppressClick = false
+								return
+							}
+							p.Open(v.Key())
+						}
+						if inline {
+							hovered := ui.NewSignal(false)
+							btn := kit.RowButton(v.Name, func() bool { return v.Key() == p.selected.Get() }, onSlotClick).
+								Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.Padding(0, 8), s.Gap(12), s.Radius(kit.RadiusM)).
+								OnHover(hovered.Set)
+							btn.Children(func() {
+								p.libraryListBody(v, data, &actions, func() bool { return hovered.Get() || btn.FocusVisible() })
+							})
+							p.attachSlotReorder(btn, slotEl, v, installedFn, actions)
+							p.instanceContextMenu(btn, v, data, actions)
+						} else {
+							hovered := ui.NewSignal(false)
+							btn := kit.InstanceCell(func() kit.CellData { return libraryCellData(v, data()) }, onSlotClick).Style(s.MinWidth(0)).OnHover(hovered.Set)
+							btn.Children(func() {
+								ui.Show(func() bool { return !p.reorder.dragging.Get() && (hovered.Get() || btn.FocusVisible()) }, func() {
+									ui.Box().Style(s.Position(s.Absolute), s.Top(8), s.Right(8)).Children(func() {
+										p.quickLaunch(v, data, actions)
+									})
+								})
+							})
+							p.attachSlotReorder(btn, slotEl, v, installedFn, actions)
+							p.instanceContextMenu(btn, v, data, actions)
+						}
+					})
+				}
+				for n := len(row.items); n < row.cols; n++ {
+					ui.Box().Style(s.Grow(1), s.Basis(0), s.MinWidth(0))
+				}
+			})
+		}).Keep(func() []int {
+			if p.reorder.key == "" {
+				return nil
+			}
+			cols := max(1, colsMemo.Peek())
+			for idx, v := range ui.Untrack(installedFn) {
+				if v.Key() == p.reorder.key {
+					return []int{idx / cols}
+				}
+			}
+			return nil
+		}).Style(s.Width(s.Fill), s.Height(s.Fill))
+
+		p.gridEl = list.Scrollbars(false).TrackScroll(p.reorder.scroll).Key("instance-grid")
+		elSize := p.gridEl.Size()
+		ui.Watch(func() float32 { return elSize.Get().Width }, func(w, _ float32) {
+			gridWidth.Set(w)
+		})
+
+		type revealCheck struct {
+			key  string
+			n    int
+			cols int
+		}
+		ui.Watch(func() revealCheck {
+			return revealCheck{key: p.revealKey.Get(), n: len(installedFn()), cols: colsMemo.Get()}
+		}, func(rc revealCheck, _ revealCheck) {
+			if rc.key == "" || rc.n == 0 {
 				return
 			}
-			index := 0
-			for i, v := range installed {
-				if v.Key() == p.selected {
-					index = i
+			for index, instance := range ui.Untrack(installedFn) {
+				if instance.Key() == rc.key {
+					list.ScrollTo(index/max(1, rc.cols), s.Center)
+					p.revealKey.Set("")
 					break
 				}
 			}
-			index = max(0, min(len(installed)-1, index+delta))
-			p.Open(installed[index].Key())
-			p.grid.Focus(c)
-			p.libraryRows.ScrollTo(index, ui.Center)
+		})
+
+		if inline {
+			list.Focusable()
+			move := func(delta int) {
+				installed := ui.Untrack(installedFn)
+				if len(installed) == 0 {
+					return
+				}
+				index := 0
+				sel := p.selected.Peek()
+				for i, v := range installed {
+					if v.Key() == sel {
+						index = i
+						break
+					}
+				}
+				index = max(0, min(len(installed)-1, index+delta))
+				p.Open(installed[index].Key())
+				list.Focus()
+				list.ScrollTo(index, s.Center)
+			}
+			list.OnShortcut(0, ui.KeyUp, func() { move(-1) }).
+				OnShortcut(0, ui.KeyDown, func() { move(1) }).
+				OnShortcut(0, ui.KeyEnter, func() {})
 		}
-		grid.OnShortcut(0, ui.KeyUp, func() { move(-1) }).OnShortcut(0, ui.KeyDown, func() { move(1) }).OnShortcut(0, ui.KeyEnter, func() {})
+
+		ui.Show(func() bool {
+			pr := p.reorder.preview.Get()
+			return p.reorder.dragging.Get() && pr.key != "" && p.gridEl.Valid()
+		}, func() {
+			ui.DynamicOn(func() int { return p.reorder.preview.Get().to }, func(to int) {
+				installed := ui.Untrack(installedFn)
+				if to < 0 || to >= len(installed) {
+					return
+				}
+				slot, ok := p.reorder.slots[installed[to].Key()]
+				if !ok || !slot.el.Valid() {
+					return
+				}
+				gridBounds := p.gridEl.Bounds()
+				toBounds := slot.el.LayoutBounds()
+				if toBounds.W <= 0 || toBounds.H <= 0 {
+					return
+				}
+				kit.InsertionPlaceholder(slot.el, toBounds.W, toBounds.H).Key("insertion-preview").Style(
+					s.Position(s.Absolute),
+					s.Left(toBounds.X-gridBounds.X),
+					s.Top(toBounds.Y-gridBounds.Y),
+				)
+			})
+		})
+	})
+
+	p.instanceDragPreview(installedFn, data)
+}
+
+func (p *Instances) reorderSlotOffset(from, to int, rowHeight float32, installedFn func() []minecraft.Instance) ui.Point {
+	installed := ui.Untrack(installedFn)
+	off := p.reorder.geometry(rowHeight).offset(from, to)
+	if from < 0 || from >= len(installed) || to < 0 || to >= len(installed) {
+		return off
 	}
-	if insertionTarget.Valid() {
-		bounds := insertionTarget.Bounds()
-		grid.Children(func() { c.Key("insertion-preview"); kit.InsertionPlaceholder(c, insertionTarget, bounds.W, bounds.H) })
+	var fromRect, toRect ui.Rect
+	if s1, ok := p.reorder.slots[installed[from].Key()]; ok && s1.el.Valid() {
+		fromRect = s1.el.LayoutBounds()
 	}
-	p.instanceDragPreview(c, installed, data)
+	if s2, ok := p.reorder.slots[installed[to].Key()]; ok && s2.el.Valid() {
+		toRect = s2.el.LayoutBounds()
+	}
+	if fromRect.W > 0 && toRect.W > 0 {
+		return ui.Point{X: toRect.X - fromRect.X, Y: toRect.Y - fromRect.Y}
+	}
+	return off
 }
 
 func libraryCellData(v minecraft.Instance, data InstancesData) kit.CellData {
@@ -464,7 +682,7 @@ func libraryCellData(v minecraft.Instance, data InstancesData) kit.CellData {
 }
 
 func (p *Instances) filterInstances(installed []minecraft.Instance) []minecraft.Instance {
-	query := strings.ToLower(strings.TrimSpace(p.query))
+	query := strings.ToLower(strings.TrimSpace(p.query.Get()))
 	if query == "" {
 		return installed
 	}
@@ -482,36 +700,47 @@ func (p *Instances) filterInstances(installed []minecraft.Instance) []minecraft.
 	return p.filtered
 }
 
-func (p *Instances) instanceDetail(c *ui.Context, installed []minecraft.Instance, data InstancesData, actions InstancesActions) {
-	panel := ui.Column(c).Grow(1).Basis(0).MinWidth(0).MinHeight(0).AlignSelf(ui.Stretch).Gap(kit.Gap(c))
-	v := installed[0]
-	for _, candidate := range installed {
-		if candidate.Key() == p.selected {
-			v = candidate
-			break
+func (p *Instances) instanceDetail(installedFn func() []minecraft.Instance, data func() InstancesData, actions InstancesActions) {
+	vFn := func() minecraft.Instance {
+		installed := installedFn()
+		if len(installed) == 0 {
+			return minecraft.Instance{}
 		}
+		sel := p.selected.Get()
+		for _, candidate := range installed {
+			if candidate.Key() == sel {
+				return candidate
+			}
+		}
+		return installed[0]
 	}
-	p.selected = v.Key()
-	panel.Children(func() {
-		ui.Column(c).Grow(1).FillWidth().MinHeight(0).AlignSelf(ui.Center).Gap(kit.Gap(c)).Children(func() {
-			p.instanceHeader(c, v, data, actions)
-			ui.Column(c).Grow(1).FillWidth().MinHeight(0).Clip().Children(func() {
-				c.Key(v.Key() + ":" + p.tab)
-				kit.SlideMotion(ui.Column(c).Grow(1).FillWidth().MinHeight(0), p.tabForward).Children(func() {
-					switch p.tab {
-					case "servers":
-						if data.Servers != nil {
-							p.servers(c, data.Servers, actions.ServerActions)
+
+	ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.MinHeight(0), s.AlignSelf(s.Stretch), s.Gap(kit.Gap())).Children(func() {
+		ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0), s.AlignSelf(s.Center), s.Gap(kit.Gap())).Children(func() {
+			p.instanceHeader(vFn, data, actions)
+			ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0), s.Overflow(s.Clip)).Children(func() {
+				ui.DynamicOn(func() struct{ key, tab string } {
+					return struct{ key, tab string }{vFn().Key(), p.tab.Get()}
+				}, func(kt struct{ key, tab string }) {
+					kit.SlideMotion(ui.Column().Key(kt.key+":"+kt.tab).Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)), p.tabForward.Peek()).Children(func() {
+						switch kt.tab {
+						case "servers":
+							ui.Show(func() bool { return data().Servers != nil }, func() {
+								p.servers(func() *ServersData { return data().Servers }, actions.ServerActions)
+							})
+						case "worlds", "screenshots":
+							p.contentFiles(data, actions)
+						case string(resource.Mod), string(resource.ResourcePack), string(resource.ShaderPack):
+							ui.Show(func() bool {
+								r := data().Resources
+								return r != nil && r.Open && r.Embedded && string(r.Kind) == kt.tab
+							}, func() {
+								p.resources.View(func() *ResourcesData { return data().Resources }, actions.ResourceActions)
+							})
+						default:
+							p.overview(vFn, data, actions)
 						}
-					case "worlds", "screenshots":
-						p.contentFiles(c, data, actions)
-					case string(resource.Mod), string(resource.ResourcePack), string(resource.ShaderPack):
-						if data.Resources != nil && data.Resources.Open && data.Resources.Embedded && string(data.Resources.Kind) == p.tab {
-							p.resources.View(c, data.Resources, actions.ResourceActions)
-						}
-					default:
-						p.overview(c, v, data, actions)
-					}
+					})
 				})
 			})
 		})

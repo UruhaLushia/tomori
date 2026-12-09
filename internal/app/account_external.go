@@ -30,6 +30,7 @@ func (a *app) beginExternalAuth(id string) {
 			break
 		}
 	}
+	a.bump(a.accountsRev)
 }
 
 func (a *app) closeExternalAuth() {
@@ -38,6 +39,7 @@ func (a *app) closeExternalAuth() {
 	}
 	a.externalAuth = externalAuthState{}
 	a.dialogs.accounts.CloseExternal()
+	a.bump(a.accountsRev)
 }
 
 func (a *app) inspectExternalServer(address string) {
@@ -68,6 +70,7 @@ func (a *app) saveAuthServer(name, address string) bool {
 	address, err := account.NormalizeYggdrasilURL(address)
 	if err != nil {
 		a.accountError = err.Error()
+		a.bump(a.accountsRev)
 		return false
 	}
 	name = strings.TrimSpace(name)
@@ -86,6 +89,8 @@ func (a *app) saveAuthServer(name, address string) bool {
 	}
 	a.accountError = ""
 	a.saveConfig()
+	a.bump(a.accountsRev)
+	a.bump(a.cfgRev)
 	return true
 }
 
@@ -100,6 +105,8 @@ func (a *app) removeAuthServer(address string) {
 	}
 	a.cfg.Accounts.Servers = slices.DeleteFunc(a.cfg.Accounts.Servers, func(s config.AuthServer) bool { return s.URL == address })
 	a.saveConfig()
+	a.bump(a.accountsRev)
+	a.bump(a.cfgRev)
 }
 
 func (a *app) loginExternal(login, password string) {
@@ -148,6 +155,9 @@ func (a *app) acceptExternalAccount(identity account.Account) {
 	a.putAccount(identity, true)
 	a.saveConfig()
 	a.externalAuth = externalAuthState{}
+	a.bump(a.accountsRev)
+	a.bump(a.homeRev)
+	a.bump(a.cfgRev)
 	a.notify(locales.SignedIn(), identity.Name, false)
 	a.resumePendingLaunch()
 }
@@ -157,6 +167,10 @@ func (a *app) completeExternalAuth(ctx context.Context, token uint64, err error,
 		if a.authID != token {
 			return
 		}
+		defer func() {
+			a.bump(a.accountsRev)
+			a.bump(a.homeRev)
+		}()
 		canceled := errors.Is(ctx.Err(), context.Canceled)
 		if a.authCancel != nil {
 			a.authCancel()
@@ -186,4 +200,5 @@ func (a *app) backExternalAuth() {
 	} else {
 		a.externalAuth.server = account.YggdrasilServer{}
 	}
+	a.bump(a.accountsRev)
 }

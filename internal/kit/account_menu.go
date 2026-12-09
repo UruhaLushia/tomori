@@ -1,6 +1,7 @@
 package kit
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/UruhaLushia/tomori/locales"
@@ -13,114 +14,102 @@ type AccountItem struct {
 	Current        bool
 }
 
-type accountMenuState struct {
-	open, restore, placed, focus bool
-	anchor                       ui.Rect
-	w, h                         float32
-	trigger                      ui.Handle
-}
-
-func AccountMenu(c *ui.Context, trigger ui.Element, items []AccountItem, onSelect func(string), onAdd, onManage func()) {
-	s := ui.Local(trigger, "account-menu", func() accountMenuState { return accountMenuState{} })
-	trigger.Bind(&s.trigger).Role(ui.RoleMenuButton).Expanded(s.open).OnClick(func() {
-		s.open, s.placed = !s.open, false
-		s.focus = s.open
-		if s.open {
-			trigger.Focus()
-		}
+func AccountMenu[I ui.ListValue[AccountItem]](trigger ui.Element, items I, onSelect func(string), onAdd, onManage func()) {
+	open := ui.NewSignal(false)
+	trigger.Role(ui.RoleMenuButton).Style(
+		s.When(open, s.Background(Press), s.Hover(s.Background(Press))),
+	).OnClick(func() {
+		open.Set(!open.Peek())
 	})
-	if s.restore {
-		trigger.Focus()
-		s.restore = false
-	}
-	w, h := c.Size()
-	anchor := s.trigger.Bounds(c)
-	if s.open && s.placed && (s.w != w || s.h != h || s.anchor != anchor) {
-		s.open = false
-	}
-	if !s.open {
-		s.placed = false
-		return
-	}
-	opening := !s.placed
-	s.w, s.h, s.anchor, s.placed = w, h, anchor, true
-	trigger.Background(Press)
 	closeMenu := func(run func()) {
-		s.open, s.restore = false, true
+		open.Set(false)
+		trigger.Focus()
 		if run != nil {
 			run()
 		}
 	}
-	ui.PopoverBase(c, trigger, &s.open, func(panel ui.Element) {
-		contentHeight := float32(len(items))*H(40, Strong, Caption) + 2*ControlH() + 8
-		if len(items) > 0 {
-			contentHeight += 9
+	winSize := ui.Current().Size()
+	ui.PopoverBase(trigger, open, func(panel ui.Element) {
+		contentHeight := func() float32 {
+			list := readList[AccountItem](items)
+			h := float32(len(list))*H(40, Strong, Caption) + 2*ControlH() + 8
+			if len(list) > 0 {
+				h += 9
+			}
+			return h
 		}
-		placePopup(c, panel, trigger, max(anchor.W, W(240)), contentHeight)
+		PopupPanel(panel, max(trigger.Bounds().W, W(240)), trigger).Style(
+			s.MinWidth(0),
+			s.MaxWidth(func() s.Length {
+				w := winSize.Get().Width
+				return s.Px(min(max(W(160), max(trigger.Bounds().W, W(240))), min(W(320), max(0, w-16))))
+			}),
+			s.Height(func() s.Length {
+				h := winSize.Get().Height
+				return s.Px(min(contentHeight(), max(0, min(360, h-16))))
+			}),
+			s.MaxHeight(func() s.Length {
+				h := winSize.Get().Height
+				return s.Px(max(0, min(360, h-16)))
+			}),
+		)
 		panel.Role(ui.RoleMenu).FocusGroup(ui.Vertical)
-		ui.Column(c).Fill().Children(func() {
-			if len(items) > 0 {
-				ui.Scroll(c).Scrollbars(false).Grow(1).FillWidth().MinHeight(0).Children(func() {
-					ui.Column(c).FillWidth().Children(func() {
-						current := false
-						for _, item := range items {
-							current = current || item.Current
-						}
-						for i, item := range items {
-							c.Key(item.ID)
-							row := RowButton(c, item.Name, item.Current, func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Show(func() bool { return len(readList[AccountItem](items)) > 0 }, func() {
+				ui.ScrollView().Scrollbars(false).Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
+					ui.Column().Style(s.Width(s.Fill)).Children(func() {
+						ui.For(items, func(it AccountItem) string { return it.ID }, func(item AccountItem) {
+							row := RowButton(item.Name, item.Current, func() {
 								closeMenu(func() {
 									if !item.Current && onSelect != nil {
 										onSelect(item.ID)
 									}
 								})
-							}).Role(ui.RoleMenuItem).FillWidth().Height(H(40, Strong, Caption)).Padding(0, 8).Gap(8).Radius(RadiusM)
-							if item.Current || !current && i == 0 {
-								if s.focus && !opening {
-									row.Focus().ScrollIntoView()
-								}
+							}).Role(ui.RoleMenuItem).Style(
+								s.Width(s.Fill), s.Height(H(40, Strong, Caption)),
+								s.Padding(0, 8), s.Gap(8), s.Radius(RadiusM),
+							)
+							if item.Current {
+								row.AutoFocus()
 							}
 							row.Children(func() {
-								PlayerAvatar(c, item.Avatar, item.Initial, 28)
-								ui.Column(c).Grow(1).MinWidth(0).Children(func() {
+								PlayerAvatar(item.Avatar, item.Initial, 28)
+								ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
 									color := Text
 									if item.Current {
 										color = AccentText
 									}
-									Line(c, item.Name, Strong).TextColor(color)
-									Line(c, item.Kind, Caption)
+									Line(item.Name, Strong).Style(s.TextColor(color))
+									Line(item.Kind, Caption)
 								})
-								ui.Box(c).Size(16, 16).Shrink(0).Center().Children(func() {
+								ui.Box().Style(s.Width(16), s.Height(16), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 									if item.Current {
-										ui.Icon(c, Check).FontSize(16).TextColor(AccentText)
+										ui.Icon(Check).Style(s.FontSize(16), s.TextColor(AccentText))
 									}
 								})
 							})
-						}
+						})
 					})
 				})
-				Divider(c).Margin(4, 8).Shrink(0)
-			}
+				Divider().Style(s.Margin(4, 8), s.NoShrink(true))
+			})
 			for i, action := range []struct {
 				label string
 				icon  *ui.SVG
 				run   func()
 			}{{locales.AddAccount(), Plus, onAdd}, {locales.ManageAccounts(), Sliders, onManage}} {
-				c.Key(action.label)
-				row := RowButton(c, action.label, false, func() { closeMenu(action.run) }).Role(ui.RoleMenuItem).FillWidth().Height(ControlH()).Padding(0, 8).Radius(RadiusM).Justify(ui.Start).Gap(8).Disabled(action.run == nil)
-				if len(items) == 0 && i == 0 {
-					if s.focus && !opening {
-						row.Focus()
-					}
+				row := RowButton(action.label, false, func() { closeMenu(action.run) }).Key(action.label).Role(ui.RoleMenuItem).Style(
+					s.Width(s.Fill), s.Height(ControlH()), s.Padding(0, 8), s.Gap(8),
+					s.Radius(RadiusM), s.Justify(s.Start), s.NoShrink(true),
+				).Disabled(action.run == nil)
+				if i == 0 && len(ui.Untrack(func() []AccountItem { return readList[AccountItem](items) })) == 0 {
+					row.AutoFocus()
 				}
-				row.Shrink(0).Children(func() {
-					ui.Icon(c, action.icon).FontSize(16).TextColor(Muted)
-					Line(c, action.label, Body)
+				row.Children(func() {
+					ui.Icon(action.icon).Style(s.FontSize(16), s.TextColor(Muted))
+					Line(action.label, Body)
 				})
 			}
 		})
-	})
-	if !opening {
-		s.focus = false
-	}
+	}, ui.Placement{Offset: 4, EdgeMargin: 8})
 }

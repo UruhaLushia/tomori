@@ -20,7 +20,9 @@ func (a *app) saveConfig() {
 		a.installed = map[string]bool{}
 		a.installedList = nil
 		a.scanInstalled()
+		a.bump(a.instancesRev)
 	}
+	a.bump(a.cfgRev)
 }
 
 func (a *app) persistConfig() error {
@@ -36,6 +38,7 @@ func (a *app) changeStorage(format config.Format) {
 	}
 	a.storageChanging = true
 	a.storageError = ""
+	a.bump(a.cfgRev)
 	snapshot := a.cfg.Clone()
 	a.workers.Go(func() {
 		err := a.store.Migrate(format, snapshot)
@@ -65,4 +68,5 @@ func (a *app) selectVersion(id string) {
 	a.cfg.Directories.SelectedInstance = id
 	a.home.failureKey, a.home.failure, a.home.failureLog = "", "", ""
 	a.saveConfig()
+	a.bump(a.homeRev)
 }

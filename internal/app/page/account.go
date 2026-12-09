@@ -3,6 +3,7 @@ package page
 import (
 	"fmt"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/UruhaLushia/tomori/internal/account"
@@ -44,71 +45,108 @@ type AccountActions struct {
 }
 
 type Accounts struct {
-	name                                                                     string
-	addAction                                                                string
-	addKind                                                                  string
-	addOpen, waiting                                                         bool
-	list                                                                     ui.ListState
-	externalURL, externalName, externalPassword, externalProfile, externalID string
-	serversOpen                                                              bool
-	serverName, serverURL                                                    string
+	name             *ui.Signal[string]
+	addAction        *ui.Signal[string]
+	addKind          *ui.Signal[string]
+	addOpen          *ui.Signal[bool]
+	waiting          bool
+	externalURL      *ui.Signal[string]
+	externalName     *ui.Signal[string]
+	externalPassword *ui.Signal[string]
+	externalProfile  *ui.Signal[string]
+	externalID       *ui.Signal[string]
+	serversOpen      *ui.Signal[bool]
+	serverName       *ui.Signal[string]
+	serverURL        *ui.Signal[string]
 }
 
-func (p *Accounts) View(c *ui.Context, data AccountData, actions AccountActions) {
-	if !data.TopNavigation {
-		kit.PageTitle(c, locales.AccountsPage(), "", func() { p.addMenu(c, data, actions) })
+func (p *Accounts) init() {
+	if p.addOpen == nil {
+		p.name = ui.NewSignal("")
+		p.addAction = ui.NewSignal("")
+		p.addKind = ui.NewSignal("")
+		p.addOpen = ui.NewSignal(false)
+		p.externalURL = ui.NewSignal("")
+		p.externalName = ui.NewSignal("")
+		p.externalPassword = ui.NewSignal("")
+		p.externalProfile = ui.NewSignal("")
+		p.externalID = ui.NewSignal("")
+		p.serversOpen = ui.NewSignal(false)
+		p.serverName = ui.NewSignal("")
+		p.serverURL = ui.NewSignal("")
 	}
-	ui.Column(c).FillWidth().Grow(1).MinHeight(0).Gap(kit.Gap(c)).Children(func() {
-		if data.Error != "" && !p.addOpen {
-			kit.ErrorText(c, data.Error)
-		}
-		kit.FormGroup(c, locales.AccountsPage(), func() {
-			if data.TopNavigation {
-				p.addMenu(c, data, actions)
-			}
-		}, func() {
-			if len(data.Accounts.Entries) == 0 {
-				p.list = ui.ListState{}
-				ui.Box(c).FillWidth().Padding(24).Children(func() {
-					kit.EmptyState(c, kit.User, locales.NoAccountsAdded(), locales.AddAMicrosoftOfflineOrThirdPartyAccountAbove(), nil)
-				})
-				return
-			}
-			c.Key("account-results")
-			kit.PresenceMotion(ui.Column(c).FillWidth().Margin(4, -8).Children(func() {
-				for _, identity := range data.Accounts.Entries {
-					c.Key(identity.ID)
-					p.accountRow(c, identity, data, actions)
-				}
-			}))
+}
+
+func (p *Accounts) View(data func() AccountData, actions AccountActions) {
+	p.init()
+	ui.Show(func() bool { return !data().TopNavigation }, func() {
+		kit.PageTitle(locales.AccountsPage(), "", func() { p.addMenu(data, actions) })
+	})
+	ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Gap(kit.Gap())).Children(func() {
+		ui.Show(func() bool { return data().Error != "" && !p.addOpen.Get() }, func() {
+			kit.ErrorText(func() string { return data().Error })
 		})
-		kit.FormGroup(c, locales.ExternalLogin(), nil, func() {
-			kit.FormValueRow(c, locales.AuthenticationServers(), fmt.Sprintf(locales.Servers2(), len(data.Accounts.Servers)), func() {
-				kit.Button(c, locales.ManageServers(), func() { p.serversOpen = true }).Disabled(data.Locked || data.Busy)
+		kit.FormGroup(locales.AccountsPage(), func() {
+			ui.Show(func() bool { return data().TopNavigation }, func() {
+				p.addMenu(data, actions)
+			})
+		}, func() {
+			ui.Show(func() bool { return len(data().Accounts.Entries) == 0 }, func() {
+				ui.Box().Style(s.Width(s.Fill), s.Padding(24)).Children(func() {
+					kit.EmptyState(kit.User, locales.NoAccountsAdded(), locales.AddAMicrosoftOfflineOrThirdPartyAccountAbove(), nil)
+				})
+			}, func() {
+				kit.PresenceMotion(ui.Column().Key("account-results").Style(s.Width(s.Fill), s.Margin(4, -8))).Children(func() {
+					ui.For(func() []account.Account { return data().Accounts.Entries }, func(identity account.Account) string { return identity.ID }, func(identity account.Account) {
+						p.accountRow(identity, data, actions)
+					})
+				})
+			})
+		})
+		kit.FormGroup(locales.ExternalLogin(), nil, func() {
+			ui.DynamicOn(func() int { return len(data().Accounts.Servers) }, func(n int) {
+				kit.FormValueRow(locales.AuthenticationServers(), fmt.Sprintf(locales.Servers2(), n), func() {
+					kit.Button(locales.ManageServers(), func() { p.serversOpen.Set(true) }).Disabled(func() bool { d := data(); return d.Locked || d.Busy })
+				})
 			})
 		})
 	})
 }
 
-func (p *Accounts) AddOpen() bool { return p.addOpen }
-func (p *Accounts) ShowAdd()      { p.addKind, p.addOpen = "", true }
-func (p *Accounts) Dialogs(c *ui.Context, data AccountData, actions AccountActions) {
-	if p.waiting && !data.Busy {
-		p.waiting = false
-		if data.Error == "" && len(data.ExternalProfiles) == 0 {
-			p.addOpen = false
-			p.clearExternal()
+func (p *Accounts) AddOpen() bool {
+	p.init()
+	return p.addOpen.Get()
+}
+
+func (p *Accounts) ShowAdd() {
+	p.init()
+	p.addKind.Set("")
+	p.addOpen.Set(true)
+}
+
+func (p *Accounts) Dialogs(data func() AccountData, actions AccountActions) {
+	p.init()
+	ui.Watch(func() bool { return data().Busy }, func(busy, _ bool) {
+		if p.waiting && !busy {
+			p.waiting = false
+			d := ui.Untrack(data)
+			if d.Error == "" && len(d.ExternalProfiles) == 0 {
+				p.addOpen.Set(false)
+				p.clearExternal()
+			}
 		}
-	}
-	p.addDialog(c, data, actions)
-	p.serversDialog(c, data, actions)
+	})
+	p.addDialog(data, actions)
+	p.serversDialog(data, actions)
 }
 
 func (p *Accounts) chooseKind(kind string, actions AccountActions) {
+	p.init()
 	if actions.ClearError != nil {
 		actions.ClearError()
 	}
-	p.addKind, p.addOpen = kind, true
+	p.addKind.Set(kind)
+	p.addOpen.Set(true)
 	if kind == "yggdrasil" {
 		p.clearExternal()
 		actions.ExternalBegin("")
@@ -120,6 +158,7 @@ func (p *Accounts) chooseKind(kind string, actions AccountActions) {
 }
 
 func (p *Accounts) Reauthenticate(identity account.Account, actions AccountActions) {
+	p.init()
 	if identity.Kind == account.Yggdrasil {
 		p.openExternal(identity)
 		actions.ExternalBegin(identity.ID)
@@ -128,95 +167,107 @@ func (p *Accounts) Reauthenticate(identity account.Account, actions AccountActio
 	p.chooseKind("microsoft", actions)
 }
 
-func (p *Accounts) accountRow(c *ui.Context, identity account.Account, data AccountData, actions AccountActions) {
-	selected := identity.ID == data.Accounts.Selected
-	row := kit.LayoutMotion(ui.Row(c).FillWidth().Height(kit.RowDoubleH()).Padding(0, 8).Gap(12).Radius(kit.RadiusS).AlignItems(ui.Center))
-	row.Label(locales.Account() + identity.Name)
+func (p *Accounts) accountRow(identity account.Account, data func() AccountData, actions AccountActions) {
+	selected := func() bool { return identity.ID == data().Accounts.Selected }
+	locked := func() bool { d := data(); return d.Locked || d.Busy }
+	row := kit.LayoutMotion(ui.Row().Style(s.Width(s.Fill), s.Height(kit.RowDoubleH()), s.Padding(0, 8), s.Gap(12), s.Radius(kit.RadiusS), s.Align(s.Center))).Label(locales.Account() + identity.Name)
+	hovered := ui.NewSignal(false)
+	row.OnHover(hovered.Set)
 	row.Children(func() {
-		var avatar *ui.Bitmap
-		if data.Avatar != nil {
-			avatar = data.Avatar(identity.ID)
-		}
-		kit.PlayerAvatar(c, avatar, identity.Initial(), 32)
-		ui.Column(c).Grow(1).MinWidth(0).Gap(0).Children(func() {
-			kit.Line(c, identity.Name, kit.Strong).MaxLines(1).Ellipsis("…")
-			kit.Line(c, identity.Label(), kit.Caption).MaxLines(1).Ellipsis("…")
-		})
-		ui.Row(c).Width(kit.W(104)).Shrink(0).Gap(8).AlignItems(ui.Center).Justify(ui.End).Children(func() {
-			switch {
-			case selected:
-				kit.Badge(c, locales.Current(), kit.AccentTone)
-			case row.Hovered() && identity.Kind == account.Yggdrasil:
-				kit.Ghost(c, locales.SignInAgain(), func() { p.openExternal(identity); actions.ExternalBegin(identity.ID) }).Height(kit.TabH()).Disabled(data.Locked || data.Busy)
-			default:
-				kit.Ghost(c, locales.Use(), func() { actions.Select(identity.ID) }).Height(kit.TabH()).Disabled(data.Locked || data.Busy)
+		ui.DynamicOn(func() *ui.Bitmap {
+			d := data()
+			if d.Avatar != nil {
+				return d.Avatar(identity.ID)
 			}
-			kit.ContextMenuButton(c, row, locales.MoreAccountActions())
+			return nil
+		}, func(avatar *ui.Bitmap) {
+			kit.PlayerAvatar(avatar, identity.Initial(), 32)
+		})
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(0)).Children(func() {
+			kit.Line(identity.Name, kit.Strong)
+			kit.Line(identity.Label(), kit.Caption)
+		})
+		ui.Row().Style(s.Width(kit.W(104)), s.NoShrink(true), s.Gap(8), s.Align(s.Center), s.Justify(s.End)).Children(func() {
+			ui.Show(selected, func() {
+				kit.Badge(locales.Current(), kit.AccentTone)
+			}, func() {
+				ui.Show(func() bool { return hovered.Get() && identity.Kind == account.Yggdrasil }, func() {
+					kit.Ghost(locales.SignInAgain(), func() {
+						p.openExternal(identity)
+						actions.ExternalBegin(identity.ID)
+					}).Style(s.Height(kit.TabH())).Disabled(locked)
+				}, func() {
+					kit.Ghost(locales.Use(), func() { actions.Select(identity.ID) }).Style(s.Height(kit.TabH())).Disabled(locked)
+				})
+			})
+			kit.ContextMenuButton(row, locales.MoreAccountActions())
 		})
 	})
-	kit.ContextMenu(c, row, func(menu *kit.ContextActions) {
-		menu.Item(c, "select", locales.Use(), data.Locked || data.Busy || selected, func() { actions.Select(identity.ID) })
+	kit.ContextMenu(row, func(menu *kit.ContextActions) {
+		d := ui.Untrack(data)
+		isLocked := d.Locked || d.Busy
+		isSelected := identity.ID == d.Accounts.Selected
+		menu.Item("select", locales.Use(), isLocked || isSelected, func() { actions.Select(identity.ID) })
 		if identity.Kind == account.Microsoft {
-			menu.Item(c, "appearance", locales.SkinAndCape(), data.Locked || data.Busy, func() { actions.Appearance(identity.ID) })
+			menu.Item("appearance", locales.SkinAndCape(), isLocked, func() { actions.Appearance(identity.ID) })
 		}
 		if identity.Kind == account.Yggdrasil {
-			menu.Item(c, "login", locales.SignInAgain(), data.Locked || data.Busy, func() { p.openExternal(identity); actions.ExternalBegin(identity.ID) })
+			menu.Item("login", locales.SignInAgain(), isLocked, func() {
+				p.openExternal(identity)
+				actions.ExternalBegin(identity.ID)
+			})
 		}
-		menu.Separator(c)
-		menu.Item(c, "delete", locales.Delete(), data.Locked || data.Busy, func() { actions.Remove(identity.ID) }, kit.DangerTone)
+		menu.Separator()
+		menu.Item("delete", locales.Delete(), isLocked, func() { actions.Remove(identity.ID) }, kit.DangerTone)
 	})
 }
 
-func (p *Accounts) serversDialog(c *ui.Context, data AccountData, actions AccountActions) {
-	if !p.serversOpen {
-		return
-	}
-	dialog := kit.Dialog(c, &p.serversOpen, kit.DialogM, func(back, panel ui.Element) {
+func (p *Accounts) serversDialog(data func() AccountData, actions AccountActions) {
+	kit.Dialog(p.serversOpen, kit.DialogM, func(back, panel ui.Element) {
+		locked := func() bool { d := data(); return d.Locked || d.Busy }
 		panel.Children(func() {
-			kit.DialogHeader(c, locales.AuthenticationServers(), func() { p.serversOpen = false })
-			ui.Column(c).FillWidth().Gap(8).Children(func() {
-				kit.Input(c, &p.serverName).Height(kit.ControlH()).FillWidth().Placeholder(locales.ServerNameOptional()).Label(locales.ServerName())
-				ui.Row(c).FillWidth().Gap(8).Children(func() {
-					kit.Input(c, &p.serverURL).Height(kit.ControlH()).Grow(1).MinWidth(0).Placeholder("https://").Label(locales.AuthenticationServerAddress())
-					kit.Button(c, locales.Add(), func() {
-						if actions.SaveServer != nil && actions.SaveServer(p.serverName, p.serverURL) {
-							p.serverName, p.serverURL = "", ""
+			kit.DialogHeader(locales.AuthenticationServers(), func() { p.serversOpen.Set(false) })
+			ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+				kit.Input(p.serverName).Placeholder(locales.ServerNameOptional()).Label(locales.ServerName()).Style(s.Height(kit.ControlH()), s.Width(s.Fill))
+				ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+					kit.Input(p.serverURL).Placeholder("https://").Label(locales.AuthenticationServerAddress()).Style(s.Height(kit.ControlH()), s.Grow(1), s.MinWidth(0))
+					kit.Button(locales.Add(), func() {
+						if actions.SaveServer != nil && actions.SaveServer(p.serverName.Peek(), p.serverURL.Peek()) {
+							p.serverName.Set("")
+							p.serverURL.Set("")
 						}
-					}).Disabled(data.Locked || data.Busy || p.serverURL == "")
+					}).Disabled(func() bool { return locked() || p.serverURL.Get() == "" })
 				})
 			})
-			if data.Error != "" {
-				kit.ErrorText(c, data.Error)
-			}
-			ui.Scroll(c).Scrollbars(false).FillWidth().MaxHeight(320).Children(func() {
-				ui.Column(c).FillWidth().Children(func() {
-					for _, server := range data.Accounts.Servers {
-						c.Key(server.URL)
-						used := false
-						for _, identity := range data.Accounts.Entries {
-							if identity.ServerURL == server.URL {
-								used = true
-								break
+			ui.Show(func() bool { return data().Error != "" }, func() {
+				kit.ErrorText(func() string { return data().Error })
+			})
+			ui.ScrollView().Scrollbars(false).Style(s.Width(s.Fill), s.MaxHeight(320)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill)).Children(func() {
+					ui.For(func() []config.AuthServer { return data().Accounts.Servers }, func(server config.AuthServer) string { return server.URL }, func(server config.AuthServer) {
+						used := func() bool {
+							for _, identity := range data().Accounts.Entries {
+								if identity.ServerURL == server.URL {
+									return true
+								}
 							}
+							return false
 						}
-						kit.ListRow(c, kit.Row{Title: server.Name, Subtitle: kit.MiddleEllipsis(server.URL, 64), Lead: func() { kit.IconBadge(c, kit.Cube, 32) }}, func(bool) {
-							kit.Ghost(c, locales.SignIn(), func() {
-								p.serversOpen = false
+						kit.ListRow(kit.Row{Key: server.URL, Title: server.Name, Subtitle: kit.MiddleEllipsis(server.URL, 64), Lead: func() { kit.IconBadge(kit.Cube, 32) }}, func(bool) {
+							kit.Ghost(locales.SignIn(), func() {
+								p.serversOpen.Set(false)
 								p.openExternal(account.Account{ServerURL: server.URL})
 								actions.ExternalBegin("")
-							}).Height(kit.TabH()).Disabled(data.Locked || data.Busy)
-							kit.IconButton(c, kit.Trash, false, func() {
+							}).Style(s.Height(kit.TabH())).Disabled(locked)
+							kit.IconButton(kit.Trash, false, func() {
 								if actions.RemoveServer != nil {
 									actions.RemoveServer(server.URL)
 								}
-							}).Size(28, 28).Label(locales.RemoveServer()).Tooltip(locales.RemoveServer()).Disabled(data.Locked || data.Busy || used)
+							}).Style(s.Size(28, 28)).Label(locales.RemoveServer()).Tooltip(locales.RemoveServer()).Disabled(func() bool { return locked() || used() })
 						})
-					}
+					})
 				})
 			})
 		})
 	})
-	if dialog.Dismissed() {
-		p.serversOpen = false
-	}
 }

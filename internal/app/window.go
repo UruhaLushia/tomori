@@ -3,6 +3,7 @@ package app
 import (
 	"strconv"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/UruhaLushia/tomori/internal/config"
@@ -10,66 +11,73 @@ import (
 	"github.com/UruhaLushia/tomori/locales"
 )
 
-func (a *app) topBar(c *ui.Context) {
-	height, pad := kit.H(42, kit.Body), float32(12)
-	w, _ := c.Size()
-	needed := float32(260)
-	for _, s := range sections {
-		needed += kit.TextWidth(c, s.name(), kit.Strong) + 48
-	}
-	iconsOnly := needed > w
-	c.Key("window-topbar")
-	bar := ui.Row(c).Height(height).Shrink(0).FillWidth().Padding(0, pad, 0, 16).Gap(8).
-		Background(kit.Window).
-		AlignItems(ui.Center)
+func (a *app) topBar() {
+	c := ui.Current()
+	pad := float32(12)
+	size := c.Size()
+	iconsOnly := ui.NewMemo(func() bool {
+		kit.ScaleVersion.Get()
+		needed := float32(260)
+		for _, sec := range sections {
+			needed += kit.TextWidth(sec.name(), kit.Strong) + 48
+		}
+		return needed > size.Get().Width
+	})
+	bar := ui.Row().Key("window-topbar").Style(
+		style.Height(func() style.Length {
+			kit.ScaleVersion.Get()
+			return style.Px(kit.H(42, kit.Body))
+		}),
+		style.NoShrink(true), style.Width(style.Fill),
+		style.Padding(0, pad, 0, 16), style.Gap(8),
+		style.Background(kit.Window), style.Align(style.Center),
+	)
 	bar.DragWindow()
 	bar.Children(func() {
-		c.Key("window-title")
-		kit.Label(c, locales.Tomori(), kit.Strong)
+		kit.Label(locales.Tomori(), kit.Strong).Key("window-title")
 
-		if a.cfg.Appearance.Navigation == config.NavTop {
-			c.Key("top-navigation-gap")
-			ui.Box(c).Width(4)
-			c.Key("top-navigation")
-			nav := ui.Row(c).Gap(4).AlignItems(ui.Center)
-			nav.Children(func() {
-				for i := range sections {
-					section := i
-					c.Key("top-nav-" + strconv.Itoa(i))
-					if iconsOnly {
-						kit.IconButton(c, sectionIcon(i), a.section == i, func() { a.goPage(sections[section].page) }).Size(32, 32).Label(sections[i].name()).Tooltip(sections[i].name()) // nav:shell
-						continue
+		ui.Show(func() bool { return a.navMode.Get() == config.NavTop }, func() {
+			ui.Box().Key("top-navigation-gap").Style(style.Width(4))
+			ui.Row().Key("top-navigation").Style(style.Gap(4), style.Align(style.Center)).Children(func() {
+				ui.Show(iconsOnly, func() {
+					for i := range sections {
+						sec := sections[i]
+						idx := i
+						kit.IconButton(sectionIcon(idx), func() bool { return a.section.Get() == idx }, func() { a.goPage(sec.page) }).
+							Key("top-nav-" + strconv.Itoa(idx)).Style(style.Size(32, 32)).Label(sec.name()).Tooltip(sec.name()) // nav:shell
 					}
-					kit.NavPill(c, sectionIcon(i), sections[i].name(), a.section == i, func() {
-						a.goPage(sections[section].page) // nav:shell
-					}).Shrink(0).Height(kit.TabH()).Padding(0, 8).Gap(8)
-				}
+				}, func() {
+					for i := range sections {
+						sec := sections[i]
+						idx := i
+						kit.NavPill(sectionIcon(idx), sec.name(), func() bool { return a.section.Get() == idx }, func() {
+							a.goPage(sec.page) // nav:shell
+						}).Key("top-nav-"+strconv.Itoa(idx)).Style(style.NoShrink(true), style.Height(kit.TabH()), style.Padding(0, 8), style.Gap(8))
+					}
+				})
 			})
-		}
+		})
 
-		c.Key("topbar-spacer")
-		ui.Spacer(c)
-		c.Key("topbar-actions")
-		a.titleBarActions(c)
+		ui.Spacer().Key("topbar-spacer")
+		a.titleBarActions()
 	})
 }
 
-func (a *app) titleBarActions(c *ui.Context) {
-	ui.Row(c).Shrink(0).Gap(4).AlignItems(ui.Center).Children(func() {
-		a.packRecoveryButton(c)
-		c.Key("download-slot")
-		ui.Box(c).Size(28, 28).Shrink(0).Children(func() { a.downloadButton(c) })
-		themeIcon, themeLabel := kit.Moon, locales.SwitchToDarkMode()
-		if kit.Dark() {
-			themeIcon, themeLabel = kit.Sun, locales.SwitchToLightMode()
-		}
-		c.Key("theme-toggle")
-		kit.IconButton(c, themeIcon, false, a.toggleTheme).Size(28, 28).Label(themeLabel)
-		c.Key("window-controls")
-		ui.Row(c).Shrink(0).Gap(4).AlignItems(ui.Center).Children(func() {
-			kit.WindowButton(c, kit.Minus, false, a.minimize).Size(28, 28).Label(locales.Minimize())
-			kit.WindowButton(c, kit.Square, false, a.maximize).Size(28, 28).Label(locales.MaximizeRestore())
-			kit.WindowButton(c, kit.Close, true, a.closeWindow).Size(28, 28).Label(locales.Close())
+func (a *app) titleBarActions() {
+	ui.Row().Key("topbar-actions").Style(style.NoShrink(true), style.Gap(4), style.Align(style.Center)).Children(func() {
+		a.packRecoveryButton()
+		ui.Box().Key("download-slot").Style(style.Width(28), style.Height(28), style.NoShrink(true)).Children(func() { a.downloadButton() })
+		ui.DynamicOn(kit.DarkSig.Get, func(dark bool) {
+			themeIcon, themeLabel := kit.Moon, locales.SwitchToDarkMode()
+			if dark {
+				themeIcon, themeLabel = kit.Sun, locales.SwitchToLightMode()
+			}
+			kit.IconButton(themeIcon, false, a.toggleTheme).Key("theme-toggle").Style(style.Size(28, 28)).Label(themeLabel)
+		})
+		ui.Row().Key("window-controls").Style(style.NoShrink(true), style.Gap(4), style.Align(style.Center)).Children(func() {
+			kit.WindowButton(kit.Minus, false, a.minimize).Style(style.Size(28, 28)).Label(locales.Minimize())
+			kit.WindowButton(kit.Square, false, a.maximize).Style(style.Size(28, 28)).Label(locales.MaximizeRestore())
+			kit.WindowButton(kit.Close, true, a.closeWindow).Style(style.Size(28, 28)).Label(locales.Close())
 		})
 	})
 }

@@ -1,9 +1,9 @@
 package kit
 
 import (
-	"fmt"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/UruhaLushia/tomori/locales"
@@ -32,7 +32,7 @@ type ToastConfirmation struct {
 	OnConfirm func()
 }
 
-func feedbackColor(kind FeedbackKind) ui.Color {
+func feedbackColor(kind FeedbackKind) s.Color {
 	switch kind {
 	case FeedbackError:
 		return Red
@@ -43,90 +43,67 @@ func feedbackColor(kind FeedbackKind) ui.Color {
 	}
 }
 
-func StatusSummary(c *ui.Context, data StatusData) {
-	ui.Column(c).FillWidth().Gap(5).Children(func() {
+func StatusSummary(data StatusData) {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(5)).Children(func() {
 		if data.Loading != "" {
-			Label(c, data.Loading, Caption)
+			Label(data.Loading, Caption)
 			return
 		}
 		for _, item := range data.Rows {
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
 				if item.Label != "" {
-					Line(c, item.Label, Caption).Grow(1)
+					Line(item.Label, Caption).Style(s.Grow(1))
 				}
 				color := Muted
 				if item.Kind != "" {
 					color = feedbackColor(item.Kind)
 				}
-				Label(c, item.Value, Caption).TextColor(color).Shrink(0)
+				Label(item.Value, Caption).Style(s.TextColor(color), s.NoShrink(true))
 			})
 		}
 		if data.Hint != "" {
-			Label(c, data.Hint, Caption).Wrap()
+			Label(data.Hint, Caption).Style(s.NoWrap(false))
 		}
 		if data.Error != "" {
-			ErrorText(c, data.Error).Wrap()
+			ErrorText(data.Error).Style(s.NoWrap(false))
 		}
 	})
 }
 
-func ToastViewport(c *ui.Context, bottom float32) {
-	ui.ToastViewportBase(c, func(viewport ui.Element, toasts []ui.Toast) {
-		pad := Pad(c)
-		viewport.Padding(pad, pad+12, bottom, pad+12).Gap(8).AlignItems(ui.End).Justify(ui.End)
-		for i := range toasts {
-			notice := toasts[i]
-			confirmation, confirmable := notice.Data.(ToastConfirmation)
-			if confirmable {
-				left := confirmation.Deadline.Sub(c.Now())
-				if left <= 0 {
-					c.CloseToast(notice.ID)
-					continue
-				}
-				seconds := (left + time.Second - 1) / time.Second
-				notice.Description = fmt.Sprintf(locales.AutomaticallyRevertedInSeconds(), seconds)
-				c.After(left - (seconds-1)*time.Second)
+func ToastViewport(bottom float32) {
+	ui.ToastViewportBase(func(v ui.Element) {
+		pad := Pad()
+		v.Style(s.Position(s.Absolute), s.Right(pad+12), s.Bottom(bottom), s.MaxWidth(s.Percent(92)), s.Gap(8), s.Align(s.End))
+	}, func(p ui.ToastParts) {
+		PopupMotion(p.Root).Style(
+			s.Width(W(360)), s.MaxWidth(s.Percent(100)), s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(12),
+			s.Padding(12, 12, 12, 16), s.Radius(RadiusL), s.Background(Surface),
+			s.BorderWidth(1), s.BorderColor(LineColor),
+			s.Shadow(s.BoxShadow{X: 0, Y: 8, Blur: 24, Spread: 0, Color: Shadow}),
+		)
+		icon := Check
+		if FeedbackKind(p.Type) == FeedbackError {
+			icon = Close
+		}
+		ui.Icon(icon).Style(s.FontSize(IconPx(16)), s.TextColor(feedbackColor(FeedbackKind(p.Type))), s.NoShrink(true))
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(4)).Children(func() {
+			Line(p.Title, Strong)
+			if p.Description != "" {
+				Label(p.Description, Caption).Style(s.NoWrap(false), s.MaxLines(2), s.Ellipsis("…"))
 			}
-			p := ui.ToastBase(c, notice)
-			PopupMotion(c, p.Root)
-			p.Root.Width(W(360)).MaxWidthPercent(92).Row().AlignItems(ui.Center).Gap(12).
-				Padding(12, 12, 12, 16).Radius(RadiusL).Background(Surface).Border(1, LineColor).Shadow(0, 8, 24, 0, Shadow)
-			p.Root.Children(func() {
-				icon := Check
-				if FeedbackKind(notice.Type) == FeedbackError {
-					icon = Close
-				}
-				ui.Icon(c, icon).FontSize(IconPx(16)).TextColor(feedbackColor(FeedbackKind(notice.Type))).Shrink(0)
-				ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-					Line(c, notice.Title, Strong)
-					if notice.Description != "" {
-						Label(c, notice.Description, Caption).Wrap().MaxLines(2).Ellipsis("…")
-					}
-				})
-				if notice.Action != "" {
-					action := p.ActionButton().Height(TabH()).Shrink(0).Padding(0, 8).Radius(RadiusS).Label(notice.Action)
-					if action.Hovered() || action.FocusVisible() {
-						action.Background(Hover)
-					}
-					action.Children(func() { Label(c, notice.Action, Body).TextColor(AccentText).SingleLine() })
-				}
-				if confirmable {
-					confirm := ui.ButtonBase(c).Label(locales.Confirm()).Height(TabH()).Padding(0, 8).Shrink(0).Radius(RadiusS).Center().OnClick(func() {
-						if confirmation.OnConfirm != nil {
-							confirmation.OnConfirm()
-						}
-						c.CloseToast(notice.ID)
-					})
-					if confirm.Hovered() || confirm.FocusVisible() {
-						confirm.Background(Hover)
-					}
-					confirm.Children(func() { Label(c, locales.Confirm(), Body).SingleLine() })
-				} else {
-					p.CloseButton().Label(locales.Close()).Size(24, 24).Shrink(0).Center().Children(func() {
-						ui.Icon(c, Close).FontSize(IconPx(12)).TextColor(Muted)
-					})
-				}
+		})
+		if p.Action != "" {
+			p.ActionButton().Style(
+				s.Height(TabH()), s.NoShrink(true), s.Padding(0, 8), s.Radius(RadiusS),
+				s.Hover(s.Background(Hover)), s.FocusVisible(s.Background(Hover)),
+			).Children(func() {
+				Label(p.Action, Body).Style(s.TextColor(AccentText), s.SingleLine(true))
 			})
 		}
+		p.CloseButton().Label(locales.Close()).Style(
+			s.Size(24, 24), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center),
+		).Children(func() {
+			ui.Icon(Close).Style(s.FontSize(IconPx(12)), s.TextColor(Muted))
+		})
 	})
 }

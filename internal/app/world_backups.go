@@ -12,7 +12,6 @@ import (
 	"github.com/UruhaLushia/tomori/internal/minecraft"
 	"github.com/UruhaLushia/tomori/locales"
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
 )
 
 type worldBackupsState struct {
@@ -45,6 +44,7 @@ func (a *app) openWorldBackups(file instancecontent.File) {
 	}
 	a.worldBackups.data = d
 	a.pathBusy = true
+	a.bump(a.dialogsRev)
 	a.loadWorldBackups()
 }
 
@@ -60,6 +60,7 @@ func (a *app) closeWorldBackups() {
 	s.request++
 	s.data, s.view, s.operation = page.WorldBackupsData{}, page.WorldBackups{}, 0
 	a.pathBusy = a.pathDialogsOpen()
+	a.bump(a.dialogsRev)
 }
 
 func (a *app) loadWorldBackups() {
@@ -82,6 +83,7 @@ func (a *app) loadWorldBackups() {
 	s.data.Result, s.data.Backup, s.data.Error = "", "", ""
 	s.data.Info, s.data.TargetInfo = launcher.WorldSource{}, launcher.WorldSource{}
 	s.data.Selected = launcher.WorldBackup{}
+	a.bump(a.dialogsRev)
 	a.workers.Go(func() {
 		defer service.Close()
 		defer cancel()
@@ -95,6 +97,7 @@ func (a *app) loadWorldBackups() {
 			if err != nil && !operationCanceled(err) {
 				s.data.Error = err.Error()
 			}
+			a.bump(a.dialogsRev)
 		})
 	})
 }
@@ -109,6 +112,7 @@ func (a *app) chooseWorldBackup(item launcher.WorldBackup) {
 			s.data.Selected = backup
 			s.data.Info = launcher.WorldSource{}
 			s.data.Ready, s.data.Delete, s.data.Mode, s.data.Name = true, false, "new", ""
+			a.bump(a.dialogsRev)
 			a.inspectWorldBackup()
 			return
 		}
@@ -134,6 +138,7 @@ func (a *app) inspectWorldBackup() {
 	id, service := s.request, a.newService()
 	s.data.Loading, s.data.Error = true, ""
 	s.data.TargetInfo, s.data.Space = launcher.WorldSource{}, page.SpaceData{}
+	a.bump(a.dialogsRev)
 	a.workers.Go(func() {
 		defer service.Close()
 		defer cancel()
@@ -174,6 +179,7 @@ func (a *app) inspectWorldBackup() {
 				if !operationCanceled(err) {
 					s.data.Error = err.Error()
 				}
+				a.bump(a.dialogsRev)
 				return
 			}
 			s.data.Info, s.data.TargetInfo, s.data.Space = info, target, space
@@ -183,6 +189,7 @@ func (a *app) inspectWorldBackup() {
 					s.data.Name = strings.TrimSuffix(d.Selected.Name, filepath.Ext(d.Selected.Name))
 				}
 			}
+			a.bump(a.dialogsRev)
 		})
 	})
 }
@@ -198,6 +205,7 @@ func (a *app) backWorldBackups() {
 	}
 	if s.data.Delete && s.data.Info.Path != "" {
 		s.data.Delete = false
+		a.bump(a.dialogsRev)
 		return
 	}
 	if s.cancel != nil {
@@ -208,6 +216,7 @@ func (a *app) backWorldBackups() {
 	s.data.Ready, s.data.Delete, s.data.Loading = false, false, false
 	s.data.Info, s.data.TargetInfo = launcher.WorldSource{}, launcher.WorldSource{}
 	s.data.Result, s.data.Backup, s.data.Error = "", "", ""
+	a.bump(a.dialogsRev)
 }
 
 func (a *app) askWorldBackupDelete(item launcher.WorldBackup) {
@@ -227,6 +236,7 @@ func (a *app) askWorldBackupDelete(item launcher.WorldBackup) {
 			}
 			s.data.Selected = backup
 			s.data.Ready, s.data.Delete, s.data.Loading, s.data.Error = true, true, false, ""
+			a.bump(a.dialogsRev)
 			return
 		}
 	}
@@ -241,10 +251,12 @@ func (a *app) saveWorldBackup() {
 	instance, ok := a.instanceByKey(d.Key)
 	if !ok || instance.ContentDirectory(a.cfg.GameForInstance(d.Key).Isolate) != d.Root {
 		s.data.Error = locales.InstanceDirectoryChangedRefreshAndTryAgain()
+		a.bump(a.dialogsRev)
 		return
 	}
 	if a.instanceInUse(d.Key) {
 		s.data.Error = locales.InstanceIsInUse()
+		a.bump(a.dialogsRev)
 		return
 	}
 	label := locales.RestoreWorld()
@@ -259,6 +271,7 @@ func (a *app) saveWorldBackup() {
 	id, service := s.request, a.newService()
 	s.data.Busy, s.data.Error, s.operation = true, "", token
 	s.data.Done, s.data.Total, s.data.Files = 0, 0, 0
+	a.bump(a.dialogsRev)
 	a.workers.Go(func() {
 		defer service.Close()
 		progress := func(p minecraft.Progress) {
@@ -271,8 +284,10 @@ func (a *app) saveWorldBackup() {
 					job.Status = stageLabel(p)
 				}
 				job.Done, job.Total, job.FilesDone = p.Done, p.Total, p.FilesDone
+				a.bump(a.downloadsRev)
 				if s.request == id && s.data.Open {
 					s.data.Done, s.data.Total, s.data.Files = p.Done, p.Total, p.FilesDone
+					a.bump(a.dialogsRev)
 				}
 			})
 		}
@@ -298,15 +313,17 @@ func (a *app) saveWorldBackup() {
 				if err != nil && !operationCanceled(err) {
 					s.data.Error = err.Error()
 				}
+				a.bump(a.dialogsRev)
 				if d.Delete && err == nil {
 					a.loadWorldBackups()
 				}
 			}
-			if result.Path != "" && a.page == pageInstances && a.pages.instances.DetailOpen() {
+			if result.Path != "" && a.page.Peek() == pageInstances && a.pages.instances.DetailOpen() {
 				selected, ok := a.pages.instances.Selected(a.installedList)
 				if ok && selected.Key() == d.Key {
 					a.releaseInstanceMedia()
 					a.inspectInstance(selected, true)
+					a.bump(a.instancesRev)
 				}
 			}
 		})
@@ -314,12 +331,12 @@ func (a *app) saveWorldBackup() {
 	})
 }
 
-func (a *app) worldBackupsView(c *ui.Context) {
+func (a *app) worldBackupsView() {
 	s := &a.worldBackups
-	if !s.data.Open {
-		return
-	}
-	s.view.View(c, &s.data, page.WorldBackupsActions{Close: a.closeWorldBackups, Refresh: a.loadWorldBackups, Back: a.backWorldBackups, Changed: a.inspectWorldBackup, Save: a.saveWorldBackup, Choose: a.chooseWorldBackup, Delete: a.askWorldBackupDelete, Open: func() { a.openDirectory(filepath.Join(s.data.Root, "backups", "worlds")) }, OpenResult: func() {
+	s.view.View(func() *page.WorldBackupsData {
+		a.dialogsRev.Get()
+		return &s.data
+	}, page.WorldBackupsActions{Close: a.closeWorldBackups, Refresh: a.loadWorldBackups, Back: a.backWorldBackups, Changed: a.inspectWorldBackup, Save: a.saveWorldBackup, Choose: a.chooseWorldBackup, Delete: a.askWorldBackupDelete, Open: func() { a.openDirectory(filepath.Join(s.data.Root, "backups", "worlds")) }, OpenResult: func() {
 		if s.data.Result != "" {
 			a.openDirectory(s.data.Result)
 		}

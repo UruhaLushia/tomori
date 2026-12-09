@@ -15,7 +15,6 @@ import (
 
 type packRecoveryState struct {
 	data    page.PackRecoveryData
-	view    page.PackRecovery
 	request uint64
 	cancel  context.CancelFunc
 }
@@ -29,6 +28,7 @@ func (a *app) loadPackRecoveries(notify bool) {
 	id := s.request
 	ctx, cancel := context.WithCancel(a.ctx)
 	s.cancel, s.data.Busy = cancel, true
+	a.bump(a.dialogsRev)
 	service := a.newService()
 	a.workers.Go(func() {
 		defer cancel()
@@ -45,8 +45,9 @@ func (a *app) loadPackRecoveries(notify bool) {
 				a.logf("%s: %v", locales.InterruptedUpdates(), err)
 			}
 			if notify && (len(entries) > 0 || s.data.Error != "") {
-				a.notices = append(a.notices, ui.Toast{ID: "pack-recovery", Title: locales.UpdateInterrupted(), Action: locales.View(), OnAction: a.openPackRecoveries, Type: string(kit.FeedbackInfo), Timeout: 7 * time.Second})
+				a.enqueueNotice(ui.Toast{ID: "pack-recovery", Title: locales.UpdateInterrupted(), Action: locales.View(), OnAction: a.openPackRecoveries, Type: string(kit.FeedbackInfo), Timeout: 7 * time.Second})
 			}
+			a.bump(a.dialogsRev)
 			a.drainLaunchRequests()
 		})
 	})
@@ -58,13 +59,14 @@ func (a *app) openPackRecoveries() {
 	}
 	a.packRecovery.data.Open = true
 	a.pathBusy = true
+	a.bump(a.dialogsRev)
 	a.loadPackRecoveries(false)
 }
 
 func (a *app) closePackRecoveries() {
 	a.packRecovery.data.Open = false
-	a.packRecovery.view = page.PackRecovery{}
 	a.pathBusy = a.pathDialogsOpen()
+	a.bump(a.dialogsRev)
 }
 
 func (a *app) openPendingPackRestore(item launcher.PackRecovery) {
@@ -77,6 +79,7 @@ func (a *app) openPendingPackRestore(item launcher.PackRecovery) {
 	s.instance, s.pending = item.Instance, &item
 	s.data = page.PackRestoreData{Open: true, Key: item.Instance.Key(), Name: item.Instance.Name, Backups: []modpack.BackupInfo{item.Info}}
 	a.pathBusy = true
+	a.bump(a.dialogsRev)
 	a.inspectPackBackup(item.Info)
 }
 
@@ -95,16 +98,25 @@ func (a *app) offerPackRecovery(key string) bool {
 	return false
 }
 
-func (a *app) packRecoveryButton(c *ui.Context) {
+func (a *app) packRecoveryButton() {
 	s := &a.packRecovery
-	if len(s.data.Entries) == 0 && s.data.Error == "" {
-		return
-	}
-	c.Key("pack-recovery-button")
-	kit.Button(c, locales.Restore2(), a.openPackRecoveries).Label(fmt.Sprintf(locales.InterruptedUpdates2(), len(s.data.Entries)))
+	ui.Show(func() bool {
+		a.dialogsRev.Get()
+		return len(s.data.Entries) > 0 || s.data.Error != ""
+	}, func() {
+		kit.Button(locales.Restore2(), a.openPackRecoveries).
+			Key("pack-recovery-button").
+			Label(func() string {
+				a.dialogsRev.Get()
+				return fmt.Sprintf(locales.InterruptedUpdates2(), len(s.data.Entries))
+			})
+	})
 }
 
-func (a *app) packRecoveryView(c *ui.Context) {
+func (a *app) packRecoveryView() {
 	s := &a.packRecovery
-	s.view.View(c, &s.data, page.PackRecoveryActions{Close: a.closePackRecoveries, Refresh: func() { a.loadPackRecoveries(false) }, Choose: a.openPendingPackRestore, OpenDirectory: a.openDirectory})
+	page.PackRecovery(func() *page.PackRecoveryData {
+		a.dialogsRev.Get()
+		return &s.data
+	}, page.PackRecoveryActions{Close: a.closePackRecoveries, Refresh: func() { a.loadPackRecoveries(false) }, Choose: a.openPendingPackRestore, OpenDirectory: a.openDirectory})
 }

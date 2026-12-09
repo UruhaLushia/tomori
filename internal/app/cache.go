@@ -52,12 +52,14 @@ func (a *app) refreshCacheUsage(force bool) {
 			if err == nil {
 				s.bytes = size
 			}
+			a.bump(a.cfgRev)
 		})
 	})
 }
 
 func (a *app) prepareCache() {
 	a.pathBusy = true
+	a.bump(a.cfgRev)
 	dir := a.cfg.CacheDirectory()
 	a.workers.Go(func() {
 		err := os.MkdirAll(dir, 0o755)
@@ -75,6 +77,7 @@ func (a *app) prepareCache() {
 				a.logf(locales.FailedToPruneCache(), err)
 			}
 			a.loadManifest()
+			a.bump(a.cfgRev)
 		})
 	})
 }
@@ -91,6 +94,7 @@ func (a *app) clearCache() {
 		return
 	}
 	a.pathBusy, a.cacheError, a.cacheStatus = true, "", locales.Clearing()
+	a.bump(a.cfgRev)
 	dir := a.cfg.CacheDirectory()
 	a.workers.Go(func() {
 		err := cache.Clear(dir)
@@ -109,6 +113,7 @@ func (a *app) clearCache() {
 				a.logf("%s", locales.CacheCleared())
 				a.notify(locales.CacheCleared(), "", false)
 			}
+			a.bump(a.cfgRev)
 		})
 	})
 }

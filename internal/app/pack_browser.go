@@ -56,7 +56,7 @@ func (a *app) cancelPackBrowser() {
 	}
 }
 func (a *app) openPackBrowser() {
-	a.downloadCategory = downloadCategoryPack
+	a.downloadCategory.Set(downloadCategoryPack)
 	a.goPage(pageDownload) // nav:link
 	a.openDownloadPackBrowser()
 }
@@ -76,6 +76,7 @@ func (a *app) preparePackBrowser() {
 			p.data.Games = append(p.data.Games, v.ID)
 		}
 	}
+	a.bump(a.dialogsRev)
 	if len(p.data.Result.Projects) == 0 && p.data.Project == nil {
 		a.searchPacks(0)
 	}
@@ -84,6 +85,7 @@ func (a *app) preparePackBrowser() {
 func (a *app) openDownloadPackBrowser() {
 	a.preparePackBrowser()
 	a.packBrowser.data.FullPage = true
+	a.bump(a.dialogsRev)
 }
 
 func (a *app) closeDownloadPackBrowser() {
@@ -92,6 +94,7 @@ func (a *app) closeDownloadPackBrowser() {
 	a.packBrowser.data.FullPage = false
 	a.packBrowser.data.Loading = false
 	a.releasePackBrowserResults()
+	a.bump(a.dialogsRev)
 }
 
 func (a *app) packBrowserActions(fullPage bool) page.PackBrowserActions {
@@ -117,6 +120,7 @@ func (a *app) packBrowserActions(fullPage bool) page.PackBrowserActions {
 			a.packBrowser.data.Project = nil
 			a.packBrowser.data.Loading = false
 			a.packBrowser.data.Error = ""
+			a.bump(a.dialogsRev)
 		},
 		Choose: func(v packcatalog.Version) { a.inspectPackInput("", &v, "online", "") },
 	}
@@ -132,6 +136,7 @@ func (a *app) backFromPackBrowser() {
 	a.packBrowser.data.Loading = false
 	a.releasePackBrowserResults()
 	a.dialogs.pack.data.Open = true
+	a.bump(a.dialogsRev)
 }
 
 func (a *app) releasePackBrowserResults() {
@@ -165,6 +170,7 @@ func (a *app) searchPacks(offset int) {
 	ctx, cancel, token := a.packBrowserContext()
 	p.data.Filter.Offset = offset
 	p.data.Project = nil
+	a.bump(a.dialogsRev)
 	previousProjects := slices.Clone(p.data.Result.Projects)
 	filter := p.data.Filter
 	needCategories := len(p.data.Categories) == 0
@@ -184,6 +190,7 @@ func (a *app) searchPacks(offset int) {
 			p.data.Loading = false
 			if err != nil {
 				p.data.Error = err.Error()
+				a.bump(a.dialogsRev)
 				return
 			}
 			if offset > 0 {
@@ -215,6 +222,7 @@ func (a *app) searchPacks(offset int) {
 			if categories != nil {
 				p.data.Categories = categories
 			}
+			a.bump(a.dialogsRev)
 		})
 		if err != nil {
 			return
@@ -257,6 +265,7 @@ func (a *app) searchPacks(offset int) {
 							if len(cover.Animation) > 0 {
 								storeAnimation(p.data.Animations, project.ID, cover.Animation)
 							}
+							a.bump(a.dialogsRev)
 						}
 					})
 				}
@@ -274,6 +283,7 @@ func (a *app) packVersions(project packcatalog.Project) {
 	ctx, cancel, token := a.packBrowserContext()
 	p.data.Project = &project
 	p.data.Versions = nil
+	a.bump(a.dialogsRev)
 	source, game := p.data.Filter.Source, ""
 	service := a.newService()
 	a.workers.Go(func() {
@@ -300,6 +310,7 @@ func (a *app) packVersions(project packcatalog.Project) {
 						}
 						a.ensurePackVideo(project.ID)
 					}
+					a.bump(a.dialogsRev)
 				})
 			}
 		}
@@ -311,9 +322,11 @@ func (a *app) packVersions(project packcatalog.Project) {
 			p.data.Loading = false
 			if err != nil {
 				p.data.Error = err.Error()
+				a.bump(a.dialogsRev)
 				return
 			}
 			p.data.Versions = versions
+			a.bump(a.dialogsRev)
 		})
 	})
 }

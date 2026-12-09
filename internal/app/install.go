@@ -70,6 +70,8 @@ func (a *app) beginTask(label, key, content string) (context.Context, uint64) {
 	}}
 	a.operationOrder = append(a.operationOrder, a.operationID)
 	a.activeOperations++
+	a.bump(a.downloadsRev)
+	a.bump(a.instancesRev)
 	return ctx, a.operationID
 }
 
@@ -80,6 +82,9 @@ func (a *app) completeOperation(token uint64, err error, keepContext bool) {
 	}
 	op.job.finish(err)
 	op.finishedAt = time.Now()
+	if a.downloadOpen.Peek() {
+		op.viewed = true
+	}
 	if err != nil && !op.silent {
 		title := op.failureTitle
 		if title == "" {
@@ -103,6 +108,8 @@ func (a *app) completeOperation(token uint64, err error, keepContext bool) {
 	if a.launcherVisibility != "" {
 		a.discardCompletedOperations()
 	}
+	a.bump(a.downloadsRev)
+	a.bump(a.instancesRev)
 }
 
 func (a *app) finishOperation(token uint64, err error) {
@@ -131,6 +138,8 @@ func (a *app) cancelOperation(token uint64) {
 		op.cancel()
 		op.job.data.Status = locales.Canceling()
 		op.job.data.Canceling = true
+		a.bump(a.downloadsRev)
+		a.bump(a.instancesRev)
 	}
 }
 
@@ -215,11 +224,13 @@ func (a *app) progressHandler(token uint64) func(minecraft.Progress) {
 		stage, last = p.Stage, time.Now()
 		label := stageLabel(p)
 		a.win.Update(func() {
+			updated := false
 			if p.Stage == "post-exit-command" {
 				for _, session := range a.games {
 					if session.token == token && !session.activity.Canceling {
 						session.activity.Finishing = true
 						session.activity.Status = label
+						updated = true
 					}
 				}
 			}
@@ -233,6 +244,11 @@ func (a *app) progressHandler(token uint64) func(minecraft.Progress) {
 					}
 				}
 				a.operations[token].job.update(label, p.Download)
+				updated = true
+			}
+			if updated {
+				a.bump(a.downloadsRev)
+				a.bump(a.instancesRev)
 			}
 		})
 	}
@@ -281,6 +297,7 @@ func (a *app) install(id, dir string, kind modpack.Loader, name string) {
 			return
 		}
 		a.saveConfig()
+		a.bump(a.cfgRev)
 	}
 	key, content := "install:"+dir+":"+id+":"+kind.String(), ""
 	if kind.ID == "" {
@@ -322,6 +339,9 @@ func (a *app) install(id, dir string, kind modpack.Loader, name string) {
 				a.scanInstalled()
 				a.operations[token].resultKey = instance.Key()
 				a.pages.instances.Reveal(instance.Key())
+				a.bump(a.cfgRev)
+				a.bump(a.instancesRev)
+				a.bump(a.homeRev)
 			})
 		}
 		a.finishOperation(token, err)

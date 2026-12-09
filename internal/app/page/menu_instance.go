@@ -8,21 +8,22 @@ import (
 	"github.com/UruhaLushia/tomori/locales"
 )
 
-func (p *Instances) instanceIconMenu(c *ui.Context, v minecraft.Instance, data InstancesData, actions InstancesActions) {
-	p.instanceMenuTrigger(c, v, data, actions, true)
+func (p *Instances) instanceIconMenu(vFn func() minecraft.Instance, data func() InstancesData, actions InstancesActions) {
+	ui.DynamicOn(func() string { return vFn().Key() }, func(_ string) {
+		p.instanceMenuTrigger(ui.Untrack(vFn), data, actions, true)
+	})
 }
 
-func (p *Instances) instanceMenuTrigger(c *ui.Context, v minecraft.Instance, data InstancesData, actions InstancesActions, icon bool) {
-	c.Key("instance-menu:" + v.Key())
+func (p *Instances) instanceMenuTrigger(v minecraft.Instance, data func() InstancesData, actions InstancesActions, icon bool) {
 	var trigger ui.Element
 	if icon {
-		trigger = kit.IconButton(c, kit.More, false, nil).Label(locales.MoreInstanceActions()).Tooltip(locales.Manage())
+		trigger = kit.IconButton(kit.More, false, nil).Key("instance-menu:" + v.Key()).Label(locales.MoreInstanceActions()).Tooltip(locales.Manage())
 	} else {
-		trigger = kit.Button(c, locales.Manage(), nil).Label(locales.MoreInstanceActions())
+		trigger = kit.Button(locales.Manage(), nil).Key("instance-menu:" + v.Key()).Label(locales.MoreInstanceActions())
 	}
 	trigger.Role(ui.RoleMenuButton)
 	kit.ContextMenuTrigger(trigger, trigger)
-	p.instanceContextMenu(c, trigger, v, data, actions)
+	p.instanceContextMenu(trigger, v, data, actions)
 }
 
 type instanceOption struct {
@@ -107,24 +108,25 @@ func runInstanceAction(action string, v minecraft.Instance, data InstancesData, 
 	}
 }
 
-func (p *Instances) instanceContextMenu(c *ui.Context, row ui.Element, v minecraft.Instance, data InstancesData, actions InstancesActions) {
-	InstanceContextMenu(c, row, v, data, actions, nil)
+func (p *Instances) instanceContextMenu(row ui.Element, v minecraft.Instance, data func() InstancesData, actions InstancesActions) {
+	InstanceContextMenu(row, v, data, actions, nil)
 }
 
-func InstanceContextMenu(c *ui.Context, row ui.Element, v minecraft.Instance, data InstancesData, actions InstancesActions, details func()) {
-	kit.ContextMenu(c, row, func(menu *kit.ContextActions) {
+func InstanceContextMenu(row ui.Element, v minecraft.Instance, data func() InstancesData, actions InstancesActions, details func()) {
+	kit.ContextMenu(row, func(menu *kit.ContextActions) {
+		d := ui.Untrack(data)
 		if details != nil {
-			menu.Item(c, "details", locales.InstanceDetails(), false, details)
+			menu.Item("details", locales.InstanceDetails(), false, details)
 		}
-		for _, option := range instanceOptions(v, data) {
+		for _, option := range instanceOptions(v, d) {
 			tone := kit.Plain
 			if option.separator {
-				menu.Separator(c)
+				menu.Separator()
 			}
 			if option.value == "delete" {
 				tone = kit.DangerTone
 			}
-			menu.Item(c, option.value, option.label, option.disabled, func() { runInstanceAction(option.value, v, data, actions) }, tone)
+			menu.Item(option.value, option.label, option.disabled, func() { runInstanceAction(option.value, v, d, actions) }, tone)
 		}
 	})
 }

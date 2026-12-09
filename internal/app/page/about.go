@@ -1,59 +1,61 @@
 package page
 
 import (
+	"path/filepath"
+	"runtime"
+
 	"github.com/UruhaLushia/tomori/internal/kit"
 	"github.com/UruhaLushia/tomori/locales"
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"path/filepath"
-	"runtime"
 )
 
-func About(c *ui.Context, configPath string) {
-	ui.Column(c).FillWidth().Shrink(0).Gap(24).Children(func() {
-		kit.Group(c, locales.Apply(), func() {
-			ui.Row(c).FillWidth().Padding(16, 0).Gap(12).AlignItems(ui.Center).Children(func() {
-				kit.InstanceIcon(c, nil, 48)
-				ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-					kit.Label(c, "Tomori", kit.Strong)
-					kit.Label(c, locales.EvenWhenLostTheLightRemains(), kit.Caption)
+func About(configPath string) {
+	ui.Column().Style(s.Width(s.Fill), s.NoShrink(true), s.Gap(24)).Children(func() {
+		kit.Group(locales.Apply(), func() {
+			ui.Row().Style(s.Width(s.Fill), s.Padding(16, 0), s.Gap(12), s.Align(s.Center)).Children(func() {
+				kit.InstanceIcon(nil, 48)
+				ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+					kit.Label("Tomori", kit.Strong)
+					kit.Label(locales.EvenWhenLostTheLightRemains(), kit.Caption)
 				})
 			})
 		})
-		kit.Group(c, locales.Information(), func() {
-			kit.FormValueRow(c, locales.Version(), "0.1.0", nil)
-			kit.Divider(c)
-			kit.FormValueRow(c, locales.Environment(), runtime.GOOS+" · "+runtime.GOARCH, nil)
-			kit.Divider(c)
-			kit.FormValueRow(c, locales.SettingsFile(), configPath, func() {
-				kit.Ghost(c, locales.OpenFolder(), func() { _ = mygo.Shell.OpenPath(filepath.Dir(configPath)) }).Height(kit.TabH())
+		kit.Group(locales.Information(), func() {
+			kit.FormValueRow(locales.Version(), "0.1.0", nil)
+			kit.Divider()
+			kit.FormValueRow(locales.Environment(), runtime.GOOS+" · "+runtime.GOARCH, nil)
+			kit.Divider()
+			kit.FormValueRow(locales.SettingsFile(), configPath, func() {
+				kit.Ghost(locales.OpenFolder(), func() { _ = mygo.Shell.OpenPath(filepath.Dir(configPath)) }).Style(s.Height(kit.TabH()))
 			})
 		})
-		kit.Group(c, locales.Credits(), func() {
-			creditRow(c, "mygo", locales.NativeUiFramework(), "https://github.com/egoist/mygo")
-			kit.Divider(c)
-			creditRow(c, "piko", locales.ParallelRangesForLargeFiles(), "https://github.com/UruhaLushia/piko")
-			kit.Divider(c)
-			creditRow(c, "Modrinth", locales.ModAndResourcePlatform(), "https://modrinth.com")
-			kit.Divider(c)
-			creditRow(c, "CurseForge", locales.ModAndResourcePlatform(), "https://www.curseforge.com/minecraft")
-			kit.Divider(c)
-			creditRow(c, "MC 百科 / HMCL", locales.ChineseModNameCatalog(), "https://www.mcmod.cn")
-			kit.Divider(c)
-			creditRow(c, "BMCLAPI", locales.DownloadMirrorBangbang93(), "https://bmclapi2.bangbang93.com")
-			kit.Divider(c)
-			creditRow(c, "Mojang", locales.VersionManifestAndGameFiles(), "https://www.minecraft.net")
+		kit.Group(locales.Credits(), func() {
+			creditRow("mygo", locales.NativeUiFramework(), "https://github.com/egoist/mygo")
+			kit.Divider()
+			creditRow("piko", locales.ParallelRangesForLargeFiles(), "https://github.com/UruhaLushia/piko")
+			kit.Divider()
+			creditRow("Modrinth", locales.ModAndResourcePlatform(), "https://modrinth.com")
+			kit.Divider()
+			creditRow("CurseForge", locales.ModAndResourcePlatform(), "https://www.curseforge.com/minecraft")
+			kit.Divider()
+			creditRow("MC 百科 / HMCL", locales.ChineseModNameCatalog(), "https://www.mcmod.cn")
+			kit.Divider()
+			creditRow("BMCLAPI", locales.DownloadMirrorBangbang93(), "https://bmclapi2.bangbang93.com")
+			kit.Divider()
+			creditRow("Mojang", locales.VersionManifestAndGameFiles(), "https://www.minecraft.net")
 		})
-		kit.Group(c, locales.Legal(), func() {
-			kit.FormValueRow(c, locales.License(), "GPL-3.0", nil)
-			kit.Divider(c)
-			kit.FormValueRow(c, locales.Copyright(), "© 2026 Tomori", nil)
+		kit.Group(locales.Legal(), func() {
+			kit.FormValueRow(locales.License(), "GPL-3.0", nil)
+			kit.Divider()
+			kit.FormValueRow(locales.Copyright(), "© 2026 Tomori", nil)
 		})
 	})
 }
 
-func creditRow(c *ui.Context, name, desc, url string) {
-	kit.FormRow(c, name, desc, func() {
-		kit.IconButton(c, kit.External, false, func() { _ = mygo.Shell.OpenExternal(url) }).Size(28, 28).Label(locales.OpenWebsite()).Tooltip(locales.OpenWebsite())
+func creditRow(name, desc, url string) {
+	kit.FormRow(name, desc, func() {
+		kit.IconButton(kit.External, false, func() { _ = mygo.Shell.OpenExternal(url) }).Style(s.Size(28, 28)).Label(locales.OpenWebsite()).Tooltip(locales.OpenWebsite())
 	})
 }

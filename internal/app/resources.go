@@ -77,6 +77,8 @@ func (a *app) openInstanceResources(key string, kind resource.Kind, embedded boo
 	r.instance = instance
 	r.data = page.ResourcesData{ID: r.request, Open: true, Embedded: embedded, Instance: instance.Name, Root: instance.ContentDirectory(a.cfg.GameForInstance(key).Isolate), Kind: kind,
 		GameVersion: instance.GameVersion, Loader: instance.Loader, CanInstallMods: instance.Loader != "" || len(instance.Loaders) > 0, Source: resourcecatalog.CurseForge}
+	a.bump(a.dialogsRev)
+	a.bump(a.instancesRev)
 	a.refreshResources()
 }
 
@@ -108,6 +110,8 @@ func (a *app) openWorldPacks(file instancecontent.File) {
 	if world := a.instanceContent.data.Worlds[file.Path]; world.Version != "" {
 		r.data.GameVersion = world.Version
 	}
+	a.bump(a.dialogsRev)
+	a.bump(a.instancesRev)
 	a.refreshResources()
 }
 
@@ -128,8 +132,10 @@ func (a *app) closeResources() {
 	r.request++
 	r.data = page.ResourcesData{}
 	r.instance = minecraft.Instance{}
-	a.pages.resources = page.Resources{}
+	a.pages.resources.Reset()
 	a.pages.instances.ReleaseResources()
+	a.bump(a.dialogsRev)
+	a.bump(a.instancesRev)
 }
 
 func (a *app) resourceContext(timeout time.Duration) (context.Context, uint64) {
@@ -160,6 +166,8 @@ func (a *app) changeResources(kind resource.Kind, online bool) {
 	r.data.Error, r.data.Status, r.data.Query = "", "", ""
 	r.data.Search = resourcecatalog.SearchResult{}
 	r.data.Missing, r.data.MissingOpen = nil, false
+	a.bump(a.dialogsRev)
+	a.bump(a.instancesRev)
 	if online {
 		a.refreshResourceEntries()
 		a.searchResources("", 0)
@@ -179,6 +187,8 @@ func (a *app) refreshResourceEntries() {
 	r.entriesID++
 	token := r.entriesID
 	r.data.EntriesLoading = true
+	a.bump(a.dialogsRev)
+	a.bump(a.instancesRev)
 	ctx, cancel := context.WithTimeout(a.ctx, time.Minute)
 	r.entriesCancel = cancel
 	instance, root, kind := r.instance, r.data.Root, r.data.Kind
@@ -199,6 +209,8 @@ func (a *app) refreshResourceEntries() {
 			if err == nil && list != nil {
 				r.data.Entries = list
 			}
+			a.bump(a.dialogsRev)
+			a.bump(a.instancesRev)
 		})
 	})
 }
@@ -232,6 +244,8 @@ func (a *app) refreshResources() {
 	}
 	ctx, token := a.resourceContext(time.Minute)
 	cancel := r.cancel
+	a.bump(a.dialogsRev)
+	a.bump(a.instancesRev)
 	root, kind := r.data.Root, r.data.Kind
 	instance, world := r.instance, r.data.World
 	directory := a.store.Dir()
@@ -259,6 +273,8 @@ func (a *app) refreshResources() {
 			if err != nil {
 				r.data.Error = err.Error()
 				if list == nil {
+					a.bump(a.dialogsRev)
+					a.bump(a.instancesRev)
 					return
 				}
 			}
@@ -275,6 +291,8 @@ func (a *app) refreshResources() {
 				}
 				a.instanceContent.data.Summary.Resources[kind] = count
 			}
+			a.bump(a.dialogsRev)
+			a.bump(a.instancesRev)
 		})
 	})
 }
@@ -303,6 +321,8 @@ func (a *app) searchResources(query string, offset int) {
 	previousHits := slices.Clone(r.data.Search.Hits)
 	ctx, token := a.resourceContext(time.Minute)
 	cancel := r.cancel
+	a.bump(a.dialogsRev)
+	a.bump(a.instancesRev)
 	instance, kind := r.instance, r.data.Kind
 	instance.GameVersion = r.data.GameVersion
 	source := r.data.Source
@@ -321,6 +341,8 @@ func (a *app) searchResources(query string, offset int) {
 			r.data.Loading = false
 			if err != nil {
 				r.data.Error = err.Error()
+				a.bump(a.dialogsRev)
+				a.bump(a.instancesRev)
 				return
 			}
 			if offset > 0 {
@@ -350,6 +372,8 @@ func (a *app) searchResources(query string, offset int) {
 				r.data.Animations = make(map[string][]byte)
 				r.data.Videos = make(map[string]*ui.VideoPlayer)
 			}
+			a.bump(a.dialogsRev)
+			a.bump(a.instancesRev)
 		})
 		if err != nil {
 			return
@@ -369,6 +393,8 @@ func (a *app) searchResources(query string, offset int) {
 							}
 						}
 					}
+					a.bump(a.dialogsRev)
+					a.bump(a.instancesRev)
 				})
 			}
 		})
@@ -411,6 +437,8 @@ func (a *app) searchResources(query string, offset int) {
 							if len(cover.Animation) > 0 {
 								storeAnimation(a.resources.data.Animations, project.ID, cover.Animation)
 							}
+							a.bump(a.dialogsRev)
+							a.bump(a.instancesRev)
 						}
 					})
 				}
@@ -429,6 +457,8 @@ func (a *app) resourceVersions(project resourcecatalog.Project) {
 	r.data.Project, r.data.Versions = &project, nil
 	ctx, token := a.resourceContext(time.Minute)
 	cancel := r.cancel
+	a.bump(a.dialogsRev)
+	a.bump(a.instancesRev)
 	kind := r.data.Kind
 	service := a.newService()
 	a.workers.Go(func() {
@@ -455,6 +485,8 @@ func (a *app) resourceVersions(project resourcecatalog.Project) {
 						}
 						a.ensureResourceVideo(project.ID)
 					}
+					a.bump(a.dialogsRev)
+					a.bump(a.instancesRev)
 				})
 			}
 		}
@@ -467,9 +499,13 @@ func (a *app) resourceVersions(project resourcecatalog.Project) {
 			r.data.Loading = false
 			if err != nil {
 				r.data.Error = err.Error()
+				a.bump(a.dialogsRev)
+				a.bump(a.instancesRev)
 				return
 			}
 			r.data.Versions = versions
+			a.bump(a.dialogsRev)
+			a.bump(a.instancesRev)
 		})
 	})
 }
@@ -487,6 +523,8 @@ func (a *app) backResourceSearch() {
 	r.request++
 	r.data.Project, r.data.Versions, r.data.Error, r.data.Loading = nil, nil, "", false
 	r.data.Missing, r.data.MissingOpen = nil, false
+	a.bump(a.dialogsRev)
+	a.bump(a.instancesRev)
 }
 
 func (a *app) resourceEditable() bool {
@@ -504,6 +542,8 @@ func (a *app) resourceEditable() bool {
 	}
 	if !ok || root != r.data.Root {
 		r.data.Error = locales.InstanceDirectoryChangedReopenResourceManager()
+		a.bump(a.dialogsRev)
+		a.bump(a.instancesRev)
 		return false
 	}
 	return true
@@ -524,8 +564,12 @@ func (a *app) mutateResources(work func(context.Context, string, resource.Kind, 
 	viewID := r.data.ID
 	ctx, token := a.beginTask(locales.ResourceManager()+" · "+r.instance.Name, r.instance.Key(), root)
 	if token == 0 {
+		a.bump(a.dialogsRev)
+		a.bump(a.instancesRev)
 		return
 	}
+	a.bump(a.dialogsRev)
+	a.bump(a.instancesRev)
 	service := a.newService()
 	a.workers.Go(func() {
 		defer service.Close()
@@ -546,6 +590,8 @@ func (a *app) mutateResources(work func(context.Context, string, resource.Kind, 
 				a.refreshResources()
 				r.data.Error = message
 			}
+			a.bump(a.dialogsRev)
+			a.bump(a.instancesRev)
 		})
 		a.finishOperation(token, err)
 	})
@@ -651,6 +697,8 @@ func (a *app) installResource(version resourcecatalog.Version, policy resource.I
 	}
 	if r.data.Kind == resource.Mod && len(instance.Loaders) == 0 && instance.Loader == "" {
 		r.data.Error = locales.NoModLoaderInstalled()
+		a.bump(a.dialogsRev)
+		a.bump(a.instancesRev)
 		return
 	}
 	kind, viewID := r.data.Kind, r.data.ID
@@ -662,6 +710,8 @@ func (a *app) installResource(version resourcecatalog.Version, policy resource.I
 	}
 	if a.instanceInUse(instance.Key()) {
 		r.data.Error = instance.Name + " · " + locales.InstanceIsInUse()
+		a.bump(a.dialogsRev)
+		a.bump(a.instancesRev)
 		return
 	}
 	ctx, service, token := a.beginOperation(locales.Install2()+version.Name+" · "+instance.Name, instance.Key(), root)
@@ -671,6 +721,8 @@ func (a *app) installResource(version resourcecatalog.Version, policy resource.I
 	progress := a.progressHandler(token)
 	a.closeMissingResources()
 	r.data.Error, r.data.Status = "", ""
+	a.bump(a.dialogsRev)
+	a.bump(a.instancesRev)
 	a.workers.Go(func() {
 		defer service.Close()
 		var count int
@@ -691,11 +743,15 @@ func (a *app) installResource(version resourcecatalog.Version, policy resource.I
 					if missing, ok := errors.AsType[*resourcecatalog.MissingFilesError](err); ok {
 						a.showMissingResources(missing.Files, &version, nil, policy)
 					}
+					a.bump(a.dialogsRev)
+					a.bump(a.instancesRev)
 				}
 			} else {
 				a.logf(locales.InstalledFiles(), version.Name, count)
 				if current {
 					a.resources.data.Status = version.Name + locales.Installed() + " · " + instance.Name
+					a.bump(a.dialogsRev)
+					a.bump(a.instancesRev)
 					if a.resources.data.Open && !a.resources.data.Online {
 						a.refreshResources()
 					}
@@ -706,13 +762,20 @@ func (a *app) installResource(version resourcecatalog.Version, policy resource.I
 	})
 }
 
-func (a *app) resourcesView(c *ui.Context) {
-	r := &a.resources
-	if r.data.Embedded || r.data.FullPage {
-		return
-	}
-	r.data.Busy = a.tasksFull() || a.pathBusy || a.instanceInUse(r.instance.Key())
-	a.pages.resources.View(c, a.resourceViewData(), a.resourceActions())
+func (a *app) resourcesView() {
+	ui.Show(func() bool {
+		a.dialogsRev.Get()
+		a.instancesRev.Get()
+		return !a.resources.data.Embedded && !a.resources.data.FullPage
+	}, func() {
+		a.pages.resources.View(func() *page.ResourcesData {
+			a.dialogsRev.Get()
+			a.instancesRev.Get()
+			r := &a.resources
+			r.data.Busy = a.tasksFull() || a.pathBusy || a.instanceInUse(r.instance.Key())
+			return a.resourceViewData()
+		}, a.resourceActions())
+	})
 }
 
 func (a *app) resourceActions() page.ResourcesActions {

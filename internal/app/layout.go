@@ -1,117 +1,120 @@
 package app
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/UruhaLushia/tomori/internal/config"
 	"github.com/UruhaLushia/tomori/internal/kit"
 )
 
-func (a *app) view(c *ui.Context) {
-	a.applyZoom(c)
-	a.applyAppearance(c.Theme().Dark)
-	c.SetTheme(kit.Theme())
-	defer kit.BeginFrame(c)()
-	root := kit.Body.Apply(ui.Box(c)).Fill().Background(kit.Window)
+func (a *app) view() {
+	c := ui.Current()
+	a.toastCtx = c
+	c.Post(a.flushNotices)
+	ui.Effect(func() {
+		a.zoomRev.Get()
+		a.applyZoom()
+	})
+	root := ui.Box().Style(kit.Body.Attr(), s.Width(s.Fill), s.Height(s.Fill), s.Background(kit.Window))
 	root.Children(func() {
-		ui.Column(c).Fill().Children(func() {
-			a.topBar(c)
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			a.topBar()
 			pad := float32(12)
-			ui.Row(c).Grow(1).MinWidth(0).MinHeight(0).Padding(0, pad, pad, pad).Gap(8).Children(func() {
-				a.sidebar(c)
-				a.content(c)
+			ui.Row().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Padding(0, pad, pad, pad), s.Gap(8)).Children(func() {
+				a.sidebar()
+				a.content()
 			})
 		})
-		a.fpsMeter(c)
+		a.fpsMeter()
 	})
-	a.dialogsView(c)
-	a.resourcesView(c)
-	a.resourceImportView(c)
-	a.directoryEditorView(c)
-	a.packImportView(c)
-	a.instanceSettingsView(c)
-	a.instanceEditView(c)
-	a.instanceCopyView(c)
-	a.worldEditView(c)
-	a.worldArchiveView(c)
-	a.worldBackupsView(c)
-	a.screenshotEditView(c)
-	a.serverEditView(c)
-	a.appearanceView(c)
-	a.logDiagnosticView(c)
-	a.packExportView(c)
-	a.packUpdateView(c)
-	a.packAssociateView(c)
-	a.packRestoreView(c)
-	a.packRecoveryView(c)
-	a.componentsView(c)
-	a.notificationsView(c)
-	if a.page == pageInstances && a.pages.instances.CanGoBack() {
-		c.OnShortcut(0, ui.KeyEscape, a.closeInstanceDetail)
-	}
+	a.dialogsView()
+	a.resourcesView()
+	a.resourceImportView()
+	a.directoryEditorView()
+	a.packImportView()
+	a.instanceSettingsView()
+	a.instanceEditView()
+	a.instanceCopyView()
+	a.worldEditView()
+	a.worldArchiveView()
+	a.worldBackupsView()
+	a.screenshotEditView()
+	a.serverEditView()
+	a.appearanceView()
+	a.logDiagnosticView()
+	a.packExportView()
+	a.packUpdateView()
+	a.packAssociateView()
+	a.packRestoreView()
+	a.packRecoveryView()
+	a.componentsView()
+	a.notificationsView()
 }
 
-func (a *app) content(c *ui.Context) {
-	ui.Column(c.Key("page-content")).Grow(1).MinWidth(0).MinHeight(0).FillHeight().Gap(0).Clip().Children(func() {
-		page := ui.Box(c).Grow(1).FillWidth()
+func (a *app) content() {
+	ui.Column().Key("page-content").Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Height(s.Fill), s.Gap(0), s.Overflow(s.Clip)).Children(func() {
+		page := ui.Box().Style(s.Grow(1), s.Width(s.Fill))
 		page.Children(func() {
-			a.pagePanel(c)
+			a.pagePanel()
 		})
 	})
 }
 
-func (a *app) pagePanel(c *ui.Context) {
-	frame := ui.Box(c).Fill()
+func (a *app) pagePanel() {
+	frame := ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill))
 	frame.Children(func() {
-		panel := ui.Column(c).Fill().MinWidth(0).MinHeight(0).Background(kit.Surface).Border(1, kit.LineSoft).Radius(kit.RadiusL).Clip()
+		panel := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0), s.Background(kit.Surface), s.BorderWidth(1), s.BorderColor(kit.LineSoft), s.Radius(kit.RadiusL), s.Overflow(s.Clip))
 		panel.Children(func() {
-			page := ui.Column(c.Key(a.page)).Fill().MinWidth(0).MinHeight(0)
-			kit.NavigationPageMotion(page, a.cfg.Appearance.Navigation == config.NavTop, a.pageDirection).Children(func() { a.sectionPanel(c) })
+			ui.DynamicOn(a.page.Get, func(p int) {
+				page := ui.Column().Key(p).Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0))
+				kit.NavigationPageMotion(page, a.navMode.Peek() == config.NavTop, a.pageDirection).Children(func() { a.sectionPanel(p) })
+			})
 		})
 	})
 }
 
-func (a *app) sectionPanel(c *ui.Context) {
-	if a.page == pageHome {
-		a.homePage(c)
+func (a *app) sectionPanel(p int) {
+	if p == pageHome {
+		a.homePage()
 		return
 	}
-	if a.page == pageInstances {
-		a.instancesPage(c)
+	if p == pageInstances {
+		a.instancesPage()
 		return
 	}
-	if len(sections[a.section].items) > 0 && a.page != pageLogs {
-		a.topSectionLayout(c)
+	if len(sections[sectionOf(p)].items) > 0 && p != pageLogs {
+		a.topSectionLayout()
 		return
 	}
-	kit.Page(c, func() {
-		a.pageContent(c)
+	kit.Page(func() {
+		a.pageContent(p)
 	})
 }
 
-func (a *app) pageContent(c *ui.Context) {
-	switch a.page {
+func (a *app) pageContent(p int) {
+	switch p {
 	case pageInstances:
-		a.instancesPage(c)
+		a.instancesPage()
 	case pageAccount:
-		a.accountPage(c)
+		a.accountPage()
 	case pageGame:
-		a.gamePage(c)
+		a.gamePage()
 	case pageJava:
-		a.javaPage(c)
+		a.javaPage()
 	case pageGeneral:
-		a.generalPage(c)
+		a.generalPage()
 	case pageDownload:
-		a.downloadPage(c)
+		a.downloadPage()
 	case pageNetwork:
-		a.networkPage(c)
+		a.networkPage()
 	case pageAppearance:
-		a.appearancePage(c)
+		a.appearancePage()
 	case pageLogs:
-		a.logsPage(c)
+		a.logsPage()
 	case pageStatistics:
-		a.statisticsPage(c)
+		a.statisticsPage()
 	case pageAbout:
-		a.aboutPage(c)
+		a.aboutPage()
 	}
 }

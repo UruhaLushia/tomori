@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/UruhaLushia/tomori/internal/kit"
@@ -27,6 +29,7 @@ type PackBrowserData struct {
 	Videos                  map[string]*ui.VideoPlayer
 	InstallStatus           func(string) kit.InstallProgress
 }
+
 type PackBrowserActions struct {
 	Close, Search, SourceChanged, Back func()
 	Import                             func()
@@ -36,209 +39,412 @@ type PackBrowserActions struct {
 	EnsureVideo                        func(string)
 	ReleaseVideos                      func(map[string]struct{})
 }
+
 type PackBrowser struct {
-	list, versionList     ui.ListState
-	revision              uint64
-	project, game, loader string
+	initialized bool
+	project     string
+	game        *ui.Signal[string]
+	loader      *ui.Signal[string]
+	filterRev   *ui.Signal[uint64]
 }
 
-func (p *PackBrowser) View(c *ui.Context, d *PackBrowserData, a PackBrowserActions) {
-	if !d.Open {
+func (p *PackBrowser) init() {
+	if p.initialized {
 		return
 	}
-	if p.revision != d.Revision {
-		p.revision = d.Revision
-		p.list = ui.ListState{}
+	p.initialized = true
+	p.game = ui.NewSignal("")
+	p.loader = ui.NewSignal("")
+	p.filterRev = ui.NewSignal[uint64](0)
+}
+
+func (p *PackBrowser) sync(d *PackBrowserData) {
+	if d == nil {
+		return
 	}
-	ui.Column(c).Fill().MinWidth(0).MinHeight(0).Children(func() {
-		project := ""
-		if d.Project != nil {
-			project = d.Project.ID
-			c.OnShortcut(0, ui.KeyEscape, a.Back)
+	if d.Project == nil {
+		p.project = ""
+	} else if p.project != d.Project.ID {
+		p.project = d.Project.ID
+		p.game.Set(d.Filter.GameVersion)
+		p.loader.Set("")
+	}
+}
+
+func (p *PackBrowser) View(d func() *PackBrowserData, a PackBrowserActions) {
+	p.init()
+	ui.Watch(func() string {
+		data := d()
+		if data == nil || data.Project == nil {
+			return ""
 		}
-		kit.SlideMotion(ui.Column(c.Key("pack-content:"+project)).Fill().MinWidth(0).MinHeight(0).Gap(12), d.Project != nil).Children(func() { p.body(c, d, a) })
+		return data.Project.ID
+	}, func(_, _ string) {
+		p.sync(d())
+	})
+	content := func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0)).Children(func() {
+			ui.Show(func() bool { return d().Project != nil }, func() {
+				ui.Shortcut(0, ui.KeyEscape, a.Back)
+			})
+			ui.DynamicOn(func() string {
+				if proj := d().Project; proj != nil {
+					return proj.ID
+				}
+				return ""
+			}, func(projectID string) {
+				kit.SlideMotion(ui.Column().Key("pack-content:"+projectID).Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0), s.Gap(12)), projectID != "").
+					Children(func() {
+						if projectID != "" {
+							p.detail(d, a)
+						} else {
+							p.listBody(d, a)
+						}
+					})
+			})
+		})
+	}
+	ui.Show(func() bool { data := d(); return data != nil && data.Open && data.FullPage }, content)
+	open := dialogOpen(func() bool { data := d(); return data != nil && data.Open && !data.FullPage }, a.Close)
+	kit.Dialog(open, kit.DialogL, func(_, panel ui.Element) {
+		panel.Style(s.Height(560)).Children(content)
 	})
 }
 
-func (p *PackBrowser) body(c *ui.Context, d *PackBrowserData, a PackBrowserActions) {
-	if d.Project != nil {
-		if p.project != d.Project.ID {
-			p.project = d.Project.ID
-			p.game = d.Filter.GameVersion
-			p.loader = ""
-			p.versionList = ui.ListState{}
+func (p *PackBrowser) listBody(d func() *PackBrowserData, a PackBrowserActions) {
+	p.filters(d, a)
+	type listStage int
+	const (
+		stageList listStage = iota
+		stageLoading
+		stageError
+		stageEmpty
+	)
+	ui.DynamicOn(func() listStage {
+		data := d()
+		if len(data.Result.Projects) > 0 {
+			return stageList
 		}
-		p.detail(c, d, a)
-		return
-	}
-	p.filters(c, d, a)
-	count := len(d.Result.Projects)
-	if count == 0 {
 		switch {
-		case d.Loading:
-			kit.Loading(c)
-		case d.Error != "":
-			kit.EmptyState(c, kit.Download, locales.CouldNotLoad(), d.Error, func() { kit.Ghost(c, locales.Retry(), a.Search) })
+		case data.Loading:
+			return stageLoading
+		case data.Error != "":
+			return stageError
 		default:
-			kit.EmptyState(c, kit.Cube, locales.NoMatchingModpacks(), locales.TryAnotherSearchOrAdjustTheFilters(), nil)
+			return stageEmpty
 		}
-		return
-	}
-	more := count < d.Result.Total
-	c.Key("pack-results")
-	visible := make(map[string]struct{})
-	ui.List(c, &p.list, count+1).Grow(1).FillWidth().MinHeight(0).Margin(0, -8).ItemKey(func(i int) any {
-		if i == count {
-			return "pack-end"
-		}
-		return d.Result.Projects[i].ID
-	}).Scrollbars(false).Rows(func(row ui.ListRow) {
-		c := row.Context
-		if row.Index == count {
-			kit.ListEnd(c, count, d.Loading, d.Error, more, func() { a.Page(d.Filter.Offset) })
-			return
-		}
-		project := d.Result.Projects[row.Index]
-		visible[project.ID] = struct{}{}
-		kit.ListRow(c, kit.Row{Title: project.Name, Subtitle: project.Description, Tags: strings.Join(project.Categories, " · "), Lead: func() {
-			if a.EnsureVideo != nil {
-				a.EnsureVideo(project.ID)
+	}, func(st listStage) {
+		switch st {
+		case stageLoading:
+			kit.Loading()
+		case stageError:
+			kit.EmptyState(kit.Download, locales.CouldNotLoad(), ui.Untrack(func() string { return d().Error }), func() {
+				kit.Ghost(locales.Retry(), a.Search)
+			})
+		case stageEmpty:
+			kit.EmptyState(kit.Cube, locales.NoMatchingModpacks(), locales.TryAnotherSearchOrAdjustTheFilters(), nil)
+		default:
+			type packListItem struct {
+				project packcatalog.Project
+				end     bool
 			}
-			kit.ProjectIcon(c, d.Icons[project.ID], 32, d.Videos[project.ID])
-		}, OnClick: func() { a.Versions(project) }}, func(bool) {
-			if !kit.Compact(c) {
-				ui.Column(c).Width(kit.W(120)).Shrink(0).AlignItems(ui.End).Children(func() {
-					kit.Line(c, downloadCount(project.Downloads)+" "+locales.Downloads6(), kit.Caption)
-				})
-			}
-		})
+			ui.DynamicOn(func() uint64 { return d().Revision }, func(uint64) {
+				items := ui.NewMemoFunc(func() []packListItem {
+					projects := d().Result.Projects
+					out := make([]packListItem, len(projects)+1)
+					for i, proj := range projects {
+						out[i] = packListItem{project: proj}
+					}
+					out[len(projects)] = packListItem{end: true}
+					return out
+				}, nil)
+				visible := make(map[string]struct{})
+				ui.List(items, func(it packListItem) string {
+					if it.end {
+						return "pack-end"
+					}
+					return it.project.ID
+				}, func(it packListItem, _ ui.ListRow) {
+					if it.end {
+						ui.Dynamic(func() {
+							data := d()
+							count := len(data.Result.Projects)
+							more := count < data.Result.Total
+							kit.ListEnd(count, data.Loading, data.Error, more, func() { a.Page(data.Filter.Offset) })
+						})
+						return
+					}
+					project := it.project
+					visible[project.ID] = struct{}{}
+					ui.OnCleanup(func() {
+						delete(visible, project.ID)
+						if a.ReleaseVideos != nil {
+							a.ReleaseVideos(visible)
+						}
+					})
+					ui.Dynamic(func() {
+						data := d()
+						kit.ListRow(kit.Row{
+							Title:    project.Name,
+							Subtitle: project.Description,
+							Tags:     strings.Join(project.Categories, " · "),
+							Lead: func() {
+								if a.EnsureVideo != nil {
+									a.EnsureVideo(project.ID)
+								}
+								kit.ProjectIcon(data.Icons[project.ID], 32, data.Videos[project.ID])
+							},
+							OnClick: func() { a.Versions(project) },
+						}, func(bool) {
+							ui.Show(func() bool { return !kit.Compact() }, func() {
+								ui.Column().Style(s.Width(kit.W(120)), s.NoShrink(true), s.Align(s.End)).Children(func() {
+									kit.Line(downloadCount(project.Downloads)+" "+locales.Downloads6(), kit.Caption)
+								})
+							})
+						})
+					})
+				}).NearEnd(1).EndReached(func(int) {
+					data := d()
+					if !data.Loading && data.Error == "" && len(data.Result.Projects) < data.Result.Total {
+						a.Page(data.Result.Offset + packcatalog.PageSize)
+					}
+				}).Scrollbars(false).Key("pack-results").
+					Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0), s.Margin(0, -8))
+			})
+		}
 	})
-	if a.ReleaseVideos != nil {
-		a.ReleaseVideos(visible)
-	}
-	if !d.Loading && d.Error == "" && more && kit.NearListEnd(c, &p.list, count) {
-		a.Page(d.Result.Offset + packcatalog.PageSize)
-	}
 }
 
-func (p *PackBrowser) filters(c *ui.Context, d *PackBrowserData, a PackBrowserActions) {
-	categories := []kit.SelectOption[string]{{Value: "", Label: locales.All()}}
-	category := locales.All()
-	for _, v := range d.Categories {
-		categories = append(categories, kit.SelectOption[string]{Value: v.ID, Label: v.Name})
-		if v.ID == d.Filter.Category {
-			category = v.Name
+func (p *PackBrowser) filters(d func() *PackBrowserData, a PackBrowserActions) {
+	sourceSig, commitSource := bindReader(func() string { return d().Filter.Source }, func(v string) { d().Filter.Source = v }, a.SourceChanged)
+	catSig, commitCat := bindReader(func() string { return d().Filter.Category }, func(v string) { d().Filter.Category = v }, a.Search)
+	gameSig, commitGame := bindReader(func() string { return d().Filter.GameVersion }, func(v string) { d().Filter.GameVersion = v }, a.Search)
+	sortSig, commitSort := bindReader(func() string { return d().Filter.Sort }, func(v string) { d().Filter.Sort = v }, a.Search)
+	querySig, commitQuery := bindReader(func() string { return d().Filter.Query }, func(v string) { d().Filter.Query = v }, a.Search)
+
+	categories := ui.NewMemoFunc(func() []kit.SelectOption[string] {
+		cats := d().Categories
+		opts := make([]kit.SelectOption[string], 1, 1+len(cats))
+		opts[0] = kit.SelectOption[string]{Value: "", Label: locales.All()}
+		for _, v := range cats {
+			opts = append(opts, kit.SelectOption[string]{Value: v.ID, Label: v.Name})
 		}
-	}
-	games := []kit.SelectOption[string]{{Value: "", Label: locales.All()}}
-	for _, v := range d.Games {
-		games = append(games, kit.SelectOption[string]{Value: v, Label: v})
-	}
-	game := d.Filter.GameVersion
-	if game == "" {
-		game = locales.All()
-	}
-	kit.Toolbar(c, func() {
-		kit.FilterSelect(c, &d.Filter.Source, locales.Source3()+" · "+map[string]string{packcatalog.Modrinth: "Modrinth", packcatalog.CurseForge: "CurseForge"}[d.Filter.Source], []kit.SelectOption[string]{{Value: packcatalog.Modrinth, Label: "Modrinth"}, {Value: packcatalog.CurseForge, Label: "CurseForge"}}, 180, a.SourceChanged)
-		kit.FilterSelect(c, &d.Filter.Category, locales.Category()+" · "+category, categories, 240, a.Search)
-		kit.FilterSelect(c, &d.Filter.GameVersion, locales.GameVersion()+" · "+game, games, 200, a.Search)
-		kit.FilterSelect(c, &d.Filter.Sort, locales.Sort()+" · "+map[string]string{"popular": locales.Popularity(), "downloads": locales.Downloads5(), "updated": locales.RecentlyUpdated(), "newest": locales.Newest()}[d.Filter.Sort], []kit.SelectOption[string]{{Value: "popular", Label: locales.Popularity()}, {Value: "downloads", Label: locales.Downloads5()}, {Value: "updated", Label: locales.RecentlyUpdated()}, {Value: "newest", Label: locales.Newest()}}, 200, a.Search)
-		ui.Spacer(c)
-		kit.SearchField(c, &d.Filter.Query, locales.SearchModpacks(), d.Loading).OnSubmit(a.Search)
+		return opts
+	}, slices.Equal)
+	games := ui.NewMemoFunc(func() []kit.SelectOption[string] {
+		gs := d().Games
+		opts := make([]kit.SelectOption[string], 1, 1+len(gs))
+		opts[0] = kit.SelectOption[string]{Value: "", Label: locales.All()}
+		for _, v := range gs {
+			opts = append(opts, kit.SelectOption[string]{Value: v, Label: v})
+		}
+		return opts
+	}, slices.Equal)
+
+	kit.Toolbar(func() {
+		kit.FilterSelect(sourceSig, func() string {
+			return locales.Source3() + " · " + map[string]string{packcatalog.Modrinth: "Modrinth", packcatalog.CurseForge: "CurseForge"}[sourceSig.Get()]
+		}, []kit.SelectOption[string]{{Value: packcatalog.Modrinth, Label: "Modrinth"}, {Value: packcatalog.CurseForge, Label: "CurseForge"}}, 180, commitSource)
+		kit.FilterSelect(catSig, func() string {
+			label := locales.All()
+			cur := catSig.Get()
+			for _, v := range d().Categories {
+				if v.ID == cur {
+					label = v.Name
+					break
+				}
+			}
+			return locales.Category() + " · " + label
+		}, categories, 240, commitCat)
+		kit.FilterSelect(gameSig, func() string {
+			g := gameSig.Get()
+			if g == "" {
+				g = locales.All()
+			}
+			return locales.GameVersion() + " · " + g
+		}, games, 200, commitGame)
+		kit.FilterSelect(sortSig, func() string {
+			return locales.Sort() + " · " + map[string]string{"popular": locales.Popularity(), "downloads": locales.Downloads5(), "updated": locales.RecentlyUpdated(), "newest": locales.Newest()}[sortSig.Get()]
+		}, []kit.SelectOption[string]{{Value: "popular", Label: locales.Popularity()}, {Value: "downloads", Label: locales.Downloads5()}, {Value: "updated", Label: locales.RecentlyUpdated()}, {Value: "newest", Label: locales.Newest()}}, 200, commitSort)
+		ui.Spacer()
+		kit.SearchField(querySig, locales.SearchModpacks(), func() bool { return d().Loading }).
+			OnChange(func() { d().Filter.Query = querySig.Peek() }).
+			OnSubmit(commitQuery)
 	})
 }
 
-func (p *PackBrowser) detail(c *ui.Context, d *PackBrowserData, a PackBrowserActions) {
-	services := c.Services()
-	ui.Column(c).FillWidth().Shrink(0).Gap(12).Children(func() {
-		kit.BackBar(c, locales.Modpack(), a.Back, nil)
-		kit.IdentityHeader(c, kit.Identity{Icon: d.Icons[d.Project.ID], Video: d.Videos[d.Project.ID], Name: d.Project.Name, Meta: kit.MetaLine(d.Project.Author, downloadCount(d.Project.Downloads)+" "+locales.Downloads6())}, nil, func() {
-			if d.Project.Website != "" {
-				kit.IconButton(c, kit.External, false, func() { services.OpenURL(d.Project.Website) }).Label(locales.OpenModpackWebsite())
-			}
-		})
-	})
-	ui.Box(c).Height(8).Shrink(0)
-	games := []kit.SelectOption[string]{{Value: "", Label: locales.All()}}
-	loaders := []kit.SelectOption[string]{{Value: "", Label: locales.All()}}
-	for _, v := range d.Versions {
-		for _, g := range v.GameVersions {
-			if !slices.ContainsFunc(games, func(o kit.SelectOption[string]) bool { return o.Value == g }) {
-				games = append(games, kit.SelectOption[string]{Value: g, Label: g})
-			}
-		}
-		for _, l := range v.Loaders {
-			if !slices.ContainsFunc(loaders, func(o kit.SelectOption[string]) bool { return o.Value == l }) {
-				loaders = append(loaders, kit.SelectOption[string]{Value: l, Label: loaderLabel(l)})
-			}
-		}
-	}
-	game, loader := p.game, p.loader
-	if game == "" {
-		game = locales.All()
-	}
-	if loader == "" {
-		loader = locales.All()
-	}
-	kit.Toolbar(c, func() {
-		kit.FilterSelect(c, &p.game, locales.GameVersion()+" · "+game, games, 200, func() { p.versionList = ui.ListState{} })
-		kit.FilterSelect(c, &p.loader, locales.Loader()+" · "+loader, loaders, 200, func() { p.versionList = ui.ListState{} })
-	})
-	var versions []packcatalog.Version
-	for _, v := range d.Versions {
-		if p.game != "" && !slices.Contains(v.GameVersions, p.game) {
-			continue
-		}
-		if p.loader != "" && !slices.Contains(v.Loaders, p.loader) {
-			continue
-		}
-		versions = append(versions, v)
-	}
-	if len(versions) == 0 {
-		if d.Loading {
-			kit.Loading(c)
-		} else {
-			kit.EmptyState(c, kit.Cube, locales.NoMatchingVersions(), d.Error, nil)
-		}
+func (p *PackBrowser) detail(d func() *PackBrowserData, a PackBrowserActions) {
+	project := ui.Untrack(func() *packcatalog.Project { return d().Project })
+	if project == nil {
 		return
 	}
-	c.Key("pack-versions")
-	ui.List(c, &p.versionList, len(versions)+1).Grow(1).FillWidth().MinHeight(0).Margin(0, -8).ItemKey(func(i int) any {
-		if i == len(versions) {
-			return "pack-versions-end"
-		}
-		return versions[i].ID
-	}).Scrollbars(false).Rows(func(row ui.ListRow) {
-		c := row.Context
-		if row.Index == len(versions) {
-			kit.ListEnd(c, len(versions), false, "", false, nil)
-			return
-		}
-		v := versions[row.Index]
-		label := locales.Install()
-		if v.URL == "" {
-			label = locales.DownloadInBrowser()
-		}
-		title := v.Filename
-		if title == "" {
-			title = v.Number
-		}
-		if title == "" {
-			title = v.Name
-		}
-		progress := kit.InstallProgress{}
-		if d.InstallStatus != nil {
-			progress = d.InstallStatus(v.OperationKey())
-		}
-		kit.VersionRow(c, kit.VersionRowData{Title: title, Subtitle: v.Name, Channel: locales.Release(), Tone: kit.SuccessTone, Compatibility: kit.MetaLine(strings.Join(v.GameVersions, " / "), strings.Join(v.Loaders, " / ")), Detail: kit.MetaLine(v.Published.Format("2006-01-02"), fmt.Sprintf("%.1f MiB", float64(v.Size)/(1<<20))), Action: label, Installing: progress, Disabled: progress.Active || v.URL == "" && d.Project.Website == ""}, func() {
-			if progress.Active {
+	ui.Column().Style(s.Width(s.Fill), s.NoShrink(true), s.Gap(12)).Children(func() {
+		kit.BackBar(locales.Modpack(), a.Back, nil)
+		ui.Dynamic(func() {
+			data := d()
+			proj := data.Project
+			if proj == nil {
 				return
 			}
-			if v.URL == "" {
-				services.OpenURL(strings.TrimRight(d.Project.Website, "/") + "/files/" + v.ID)
-				return
-			}
-			a.Choose(v)
+			kit.IdentityHeader(kit.Identity{
+				Icon:  data.Icons[proj.ID],
+				Video: data.Videos[proj.ID],
+				Name:  proj.Name,
+				Meta:  kit.MetaLine(proj.Author, downloadCount(proj.Downloads)+" "+locales.Downloads6()),
+			}, nil, func() {
+				if proj.Website != "" {
+					kit.IconButton(kit.External, false, func() { _ = mygo.Shell.OpenExternal(proj.Website) }).Label(locales.OpenModpackWebsite())
+				}
+			})
 		})
+	})
+	ui.Box().Style(s.Height(8), s.NoShrink(true))
+	bump := func() { p.filterRev.Set(p.filterRev.Peek() + 1) }
+	kit.Toolbar(func() {
+		games := ui.NewMemoFunc(func() []kit.SelectOption[string] {
+			opts := []kit.SelectOption[string]{{Value: "", Label: locales.All()}}
+			for _, v := range d().Versions {
+				for _, g := range v.GameVersions {
+					if !slices.ContainsFunc(opts, func(o kit.SelectOption[string]) bool { return o.Value == g }) {
+						opts = append(opts, kit.SelectOption[string]{Value: g, Label: g})
+					}
+				}
+			}
+			return opts
+		}, slices.Equal)
+		loaders := ui.NewMemoFunc(func() []kit.SelectOption[string] {
+			opts := []kit.SelectOption[string]{{Value: "", Label: locales.All()}}
+			for _, v := range d().Versions {
+				for _, l := range v.Loaders {
+					if !slices.ContainsFunc(opts, func(o kit.SelectOption[string]) bool { return o.Value == l }) {
+						opts = append(opts, kit.SelectOption[string]{Value: l, Label: loaderLabel(l)})
+					}
+				}
+			}
+			return opts
+		}, slices.Equal)
+		kit.FilterSelect(p.game, func() string {
+			g := p.game.Get()
+			if g == "" {
+				g = locales.All()
+			}
+			return locales.GameVersion() + " · " + g
+		}, games, 200, bump)
+		kit.FilterSelect(p.loader, func() string {
+			l := p.loader.Get()
+			if l == "" {
+				l = locales.All()
+			}
+			return locales.Loader() + " · " + l
+		}, loaders, 200, bump)
+	})
+	versions := ui.NewMemoFunc(func() []packcatalog.Version {
+		g, l := p.game.Get(), p.loader.Get()
+		var out []packcatalog.Version
+		for _, v := range d().Versions {
+			if g != "" && !slices.Contains(v.GameVersions, g) {
+				continue
+			}
+			if l != "" && !slices.Contains(v.Loaders, l) {
+				continue
+			}
+			out = append(out, v)
+		}
+		return out
+	}, nil)
+	type detailStage int
+	const (
+		detailList detailStage = iota
+		detailLoading
+		detailEmpty
+	)
+	ui.DynamicOn(func() detailStage {
+		if len(versions.Get()) > 0 {
+			return detailList
+		}
+		if d().Loading {
+			return detailLoading
+		}
+		return detailEmpty
+	}, func(st detailStage) {
+		switch st {
+		case detailLoading:
+			kit.Loading()
+		case detailEmpty:
+			kit.EmptyState(kit.Cube, locales.NoMatchingVersions(), ui.Untrack(func() string { return d().Error }), nil)
+		default:
+			type packVerItem struct {
+				v   packcatalog.Version
+				end bool
+			}
+			ui.DynamicOn(p.filterRev.Get, func(uint64) {
+				listItems := ui.NewMemoFunc(func() []packVerItem {
+					vs := versions.Get()
+					out := make([]packVerItem, len(vs)+1)
+					for i, v := range vs {
+						out[i] = packVerItem{v: v}
+					}
+					out[len(vs)] = packVerItem{end: true}
+					return out
+				}, nil)
+				ui.List(listItems, func(it packVerItem) string {
+					if it.end {
+						return "pack-versions-end"
+					}
+					return it.v.ID
+				}, func(it packVerItem, _ ui.ListRow) {
+					if it.end {
+						ui.Dynamic(func() {
+							kit.ListEnd(len(versions.Get()), false, "", false, nil)
+						})
+						return
+					}
+					v := it.v
+					ui.Dynamic(func() {
+						data := d()
+						label := locales.Install()
+						if v.URL == "" {
+							label = locales.DownloadInBrowser()
+						}
+						title := v.Filename
+						if title == "" {
+							title = v.Number
+						}
+						if title == "" {
+							title = v.Name
+						}
+						progress := kit.InstallProgress{}
+						if data.InstallStatus != nil {
+							progress = data.InstallStatus(v.OperationKey())
+						}
+						website := ""
+						if data.Project != nil {
+							website = data.Project.Website
+						}
+						kit.VersionRow(kit.VersionRowData{
+							Title:         title,
+							Subtitle:      v.Name,
+							Channel:       locales.Release(),
+							Tone:          kit.SuccessTone,
+							Compatibility: kit.MetaLine(strings.Join(v.GameVersions, " / "), strings.Join(v.Loaders, " / ")),
+							Detail:        kit.MetaLine(v.Published.Format("2006-01-02"), fmt.Sprintf("%.1f MiB", float64(v.Size)/(1<<20))),
+							Action:        label,
+							Installing:    progress,
+							Disabled:      progress.Active || v.URL == "" && website == "",
+						}, func() {
+							if progress.Active {
+								return
+							}
+							if v.URL == "" {
+								_ = mygo.Shell.OpenExternal(strings.TrimRight(website, "/") + "/files/" + v.ID)
+								return
+							}
+							a.Choose(v)
+						})
+					})
+				}).Scrollbars(false).Key("pack-versions").
+					Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0), s.Margin(0, -8))
+			})
+		}
 	})
 }

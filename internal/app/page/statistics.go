@@ -5,6 +5,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/UruhaLushia/tomori/internal/kit"
@@ -12,9 +13,8 @@ import (
 )
 
 type Statistics struct {
-	selectedDay int
-	chartMode   int
-	ready       bool
+	selectedDay *ui.Signal[int]
+	chartMode   *ui.Signal[int]
 }
 
 type StatisticsData struct {
@@ -22,172 +22,242 @@ type StatisticsData struct {
 	Icons      map[string]*ui.Bitmap
 }
 
-func (p *Statistics) View(c *ui.Context, data StatisticsData) {
-	if !p.ready {
-		p.selectedDay, p.ready = 6, true
+func (p *Statistics) init() {
+	if p.selectedDay == nil {
+		p.selectedDay = ui.NewSignal(6)
+		p.chartMode = ui.NewSignal(0)
 	}
-	ui.Column(c).FillWidth().Shrink(0).Gap(16).Children(func() {
-		kit.Line(c, locales.StatisticsSubtitle(), kit.Caption).TextColor(kit.Muted)
-		p.overview(c, data)
+}
+
+func (p *Statistics) View(data func() StatisticsData) {
+	p.init()
+	ui.Column().Style(style.Width(style.Fill), style.NoShrink(true), style.Gap(16)).Children(func() {
+		kit.Line(locales.StatisticsSubtitle(), kit.Caption).Style(style.TextColor(kit.Muted))
+		p.overview(data)
 	})
 }
 
-func (p *Statistics) overview(c *ui.Context, data StatisticsData) {
-	s := data.Statistics
-	days, launchDays, launches := playSummary(s)
-	total := float64(0)
-	activeDays := 0
-	for _, value := range days {
-		total += value
-		if value > 0 {
-			activeDays++
+func (p *Statistics) overview(data func() StatisticsData) {
+	summary := ui.NewMemo(func() struct {
+		days       [7]float64
+		launchDays [7]int
+		launches   int
+		activeDays int
+		total      float64
+		average    float64
+	} {
+		days, launchDays, launches := playSummary(data().Statistics)
+		total := float64(0)
+		activeDays := 0
+		for _, value := range days {
+			total += value
+			if value > 0 {
+				activeDays++
+			}
 		}
-	}
-	average := float64(0)
-	if launches > 0 {
-		average = total / float64(launches)
-	}
-	ui.Row(c).FillWidth().Wrap().Gap(12).Children(func() {
-		statisticsMetric(c, locales.PlayTime(), playDuration(total), locales.Last7Days())
-		statisticsMetric(c, locales.LaunchCount(), fmt.Sprintf("%d", launches), locales.Last7Days())
-		statisticsMetric(c, locales.ActiveDays(), fmt.Sprintf("%d", activeDays), locales.Last7Days())
-		statisticsMetric(c, locales.AverageSession(), playDuration(average), locales.Last7Days())
+		average := float64(0)
+		if launches > 0 {
+			average = total / float64(launches)
+		}
+		return struct {
+			days       [7]float64
+			launchDays [7]int
+			launches   int
+			activeDays int
+			total      float64
+			average    float64
+		}{days: days, launchDays: launchDays, launches: launches, activeDays: activeDays, total: total, average: average}
 	})
-	ui.Row(c).FillWidth().Wrap().Gap(16).AlignItems(ui.Start).Children(func() {
-		ui.Column(c).Grow(2).Basis(480).MinWidth(0).Shrink(1).Gap(16).Children(func() {
-			statisticsPanel(c, locales.TimeTrend(), func() {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-					subtitle := locales.DailyPlayTime()
-					if p.chartMode == 1 {
-						subtitle = locales.LaunchCount()
-					}
-					kit.Line(c, subtitle, kit.Caption).Grow(1)
-					kit.Segmented(c, &p.chartMode, locales.PlayTime(), locales.LaunchCount())
-				})
-				values := days
-				if p.chartMode == 1 {
-					for i, value := range launchDays {
-						values[i] = float64(value)
-					}
-				}
-				statisticsBars(c, values, p.chartMode, 148, p.selectedDay, func(day int) { p.selectedDay = day })
-			})
-			statisticsPanel(c, locales.DayDetail(), func() {
-				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-					kit.Label(c, playDuration(days[p.selectedDay]), kit.Strong)
-					ui.Box(c).Grow(1).MinWidth(0)
-					kit.Label(c, fmt.Sprintf(locales.Launches(), launchDays[p.selectedDay]), kit.Caption)
-				})
-				ui.Column(c).FillWidth().Gap(6).Margin(0, 8).Children(func() {
-					for _, pack := range s.Packs {
-						seconds := pack.Days[p.selectedDay]
-						if seconds <= 0 && pack.LaunchesByDay[p.selectedDay] == 0 {
-							continue
+
+	ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(12)).Children(func() {
+		statisticsMetric(locales.PlayTime(), func() string { return playDuration(summary.Get().total) }, locales.Last7Days())
+		statisticsMetric(locales.LaunchCount(), func() string { return fmt.Sprintf("%d", summary.Get().launches) }, locales.Last7Days())
+		statisticsMetric(locales.ActiveDays(), func() string { return fmt.Sprintf("%d", summary.Get().activeDays) }, locales.Last7Days())
+		statisticsMetric(locales.AverageSession(), func() string { return playDuration(summary.Get().average) }, locales.Last7Days())
+	})
+	ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(16), style.Align(style.Start)).Children(func() {
+		ui.Column().Style(style.Grow(2), style.Basis(480), style.MinWidth(0), style.Shrink(1), style.Gap(16)).Children(func() {
+			statisticsPanel(locales.TimeTrend(), func() {
+				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
+					kit.Line(func() string {
+						if p.chartMode.Get() == 1 {
+							return locales.LaunchCount()
 						}
-						ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-							kit.InstanceIcon(c, data.Icons[pack.Key], 20)
-							kit.Label(c, pack.Name, kit.Caption).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-							kit.Label(c, playDuration(seconds), kit.Caption).Shrink(0).TextColor(kit.Muted)
-						})
-					}
+						return locales.DailyPlayTime()
+					}, kit.Caption).Style(style.Grow(1))
+					kit.Segmented(p.chartMode, locales.PlayTime(), locales.LaunchCount())
 				})
-			})
-		})
-		ui.Column(c).Grow(1).Basis(280).MinWidth(240).Shrink(1).Gap(16).Children(func() {
-			statisticsPanel(c, locales.GameDistribution(), func() {
-				if len(s.Packs) == 0 {
-					kit.EmptyState(c, kit.Cube, locales.NoPlayHistory(), "", nil)
-					return
-				}
-				ui.Column(c).FillWidth().Gap(12).Children(func() {
-					for _, pack := range s.Packs {
-						fraction := float64(0)
-						if total > 0 {
-							fraction = pack.Total / total
+				chartValues := func() [7]float64 {
+					sm := summary.Get()
+					if p.chartMode.Get() == 1 {
+						var values [7]float64
+						for i, value := range sm.launchDays {
+							values[i] = float64(value)
 						}
-						ui.Column(c).FillWidth().Gap(4).Children(func() {
-							ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-								kit.InstanceIcon(c, data.Icons[pack.Key], 28)
-								ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-									kit.Label(c, pack.Name, kit.Strong).SingleLine().Ellipsis("…")
-									kit.Label(c, kit.MetaLine(playDuration(pack.Total), fmt.Sprintf(locales.Launches(), pack.Launches)), kit.Caption).SingleLine().Ellipsis("…")
-								})
-								kit.Label(c, fmt.Sprintf("%.0f%%", fraction*100), kit.Caption).TextColor(kit.AccentText).Shrink(0)
+						return values
+					}
+					return sm.days
+				}
+				statisticsBars(chartValues, p.chartMode, 148, p.selectedDay)
+			})
+			statisticsPanel(locales.DayDetail(), func() {
+				ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center)).Children(func() {
+					kit.Label(func() string { return playDuration(summary.Get().days[p.selectedDay.Get()]) }, kit.Strong)
+					ui.Box().Style(style.Grow(1), style.MinWidth(0))
+					kit.Label(func() string { return fmt.Sprintf(locales.Launches(), summary.Get().launchDays[p.selectedDay.Get()]) }, kit.Caption)
+				})
+				ui.Column().Style(style.Width(style.Fill), style.Gap(6), style.Margin(0, 8)).Children(func() {
+					ui.For(func() []HomePackStatistics {
+						day := p.selectedDay.Get()
+						packs := data().Statistics.Packs
+						var active []HomePackStatistics
+						for _, pack := range packs {
+							if pack.Days[day] > 0 || pack.LaunchesByDay[day] > 0 {
+								active = append(active, pack)
+							}
+						}
+						return active
+					}, func(pack HomePackStatistics) string { return pack.Key }, func(pack HomePackStatistics) {
+						ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center)).Children(func() {
+							ui.DynamicOn(func() *ui.Bitmap { return data().Icons[pack.Key] }, func(bmp *ui.Bitmap) {
+								kit.InstanceIcon(bmp, 20)
 							})
-							kit.MeterBar(c, fraction, 0)
+							kit.Label(pack.Name, kit.Caption).Style(style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
+							kit.Label(func() string { return playDuration(pack.Days[p.selectedDay.Get()]) }, kit.Caption).Style(style.NoShrink(true), style.TextColor(kit.Muted))
 						})
-					}
+					})
 				})
 			})
-			statisticsPanel(c, locales.ActivityPattern(), func() { statisticsActivity(c, s.Activity) })
+		})
+		ui.Column().Style(style.Grow(1), style.Basis(280), style.MinWidth(240), style.Shrink(1), style.Gap(16)).Children(func() {
+			statisticsPanel(locales.GameDistribution(), func() {
+				ui.Show(func() bool { return len(data().Statistics.Packs) == 0 }, func() {
+					kit.EmptyState(kit.Cube, locales.NoPlayHistory(), "", nil)
+				}, func() {
+					ui.Column().Style(style.Width(style.Fill), style.Gap(12)).Children(func() {
+						ui.For(func() []HomePackStatistics { return data().Statistics.Packs }, func(pack HomePackStatistics) string { return pack.Key }, func(pack HomePackStatistics) {
+							fraction := func() float64 {
+								total := summary.Get().total
+								if total <= 0 {
+									return 0
+								}
+								return max(0, min(1, pack.Total/total))
+							}
+							ui.Column().Style(style.Width(style.Fill), style.Gap(4)).Children(func() {
+								ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center)).Children(func() {
+									ui.DynamicOn(func() *ui.Bitmap { return data().Icons[pack.Key] }, func(bmp *ui.Bitmap) {
+										kit.InstanceIcon(bmp, 28)
+									})
+									ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+										kit.Label(pack.Name, kit.Strong).Style(style.SingleLine(true), style.Ellipsis("…"))
+										kit.Label(kit.MetaLine(playDuration(pack.Total), fmt.Sprintf(locales.Launches(), pack.Launches)), kit.Caption).Style(style.SingleLine(true), style.Ellipsis("…"))
+									})
+									kit.Label(func() string { return fmt.Sprintf("%.0f%%", fraction()*100) }, kit.Caption).Style(style.TextColor(kit.AccentText), style.NoShrink(true))
+								})
+								ui.Row().Style(style.Width(style.Fill), style.Height(6), style.Radius(kit.RadiusFull), style.Background(kit.LineSoft), style.Overflow(style.Clip)).Children(func() {
+									ui.Show(func() bool { return fraction() > 0 }, func() {
+										ui.Box().Style(
+											style.Width(func() style.Length { return style.Percent(float32(fraction()) * 100) }),
+											style.Height(6), style.Radius(kit.RadiusFull), style.Background(kit.Accent),
+											ui.Animate(&ui.Transition{Animation: kit.MotionFast, Width: true}),
+										)
+									})
+								})
+							})
+						})
+					})
+				})
+			})
+			statisticsPanel(locales.ActivityPattern(), func() { statisticsActivity(func() [24]float64 { return data().Statistics.Activity }) })
 		})
 	})
 }
 
-func statisticsMetric(c *ui.Context, label, value, hint string) {
-	ui.Column(c).Grow(1).Basis(180).MinWidth(160).Padding(16).Gap(6).Radius(kit.RadiusL).Background(kit.Surface).Border(1, kit.LineSoft).Children(func() {
-		kit.Label(c, label, kit.Caption).TextColor(kit.Muted)
-		kit.Label(c, value, kit.Heading).SingleLine().Shrink(0).ContentTransition(kit.NumberMotion)
-		kit.Label(c, hint, kit.Caption).TextColor(kit.Muted).SingleLine()
+func statisticsMetric(label string, value func() string, hint string) {
+	ui.Column().Style(style.Grow(1), style.Basis(180), style.MinWidth(160), style.Padding(16), style.Gap(6), style.Radius(kit.RadiusL), style.Background(kit.Surface), style.BorderWidth(1), style.BorderColor(kit.LineSoft)).Children(func() {
+		kit.Label(label, kit.Caption).Style(style.TextColor(kit.Muted))
+		kit.Label(value, kit.Heading).Style(style.SingleLine(true), style.NoShrink(true)).ContentTransition(kit.NumberMotion)
+		kit.Label(hint, kit.Caption).Style(style.TextColor(kit.Muted), style.SingleLine(true))
 	})
 }
 
-func statisticsPanel(c *ui.Context, title string, build func()) {
-	ui.Column(c).FillWidth().Padding(16).Gap(8).Radius(kit.RadiusL).Background(kit.Surface).Border(1, kit.LineSoft).Children(func() {
-		kit.Label(c, title, kit.Strong)
+func statisticsPanel(title string, build func()) {
+	ui.Column().Style(style.Width(style.Fill), style.Padding(16), style.Gap(8), style.Radius(kit.RadiusL), style.Background(kit.Surface), style.BorderWidth(1), style.BorderColor(kit.LineSoft)).Children(func() {
+		kit.Label(title, kit.Strong)
 		build()
 	})
 }
 
-func statisticsBars(c *ui.Context, days [7]float64, mode int, height float32, selected int, onClick func(int)) {
-	peak := float64(0)
-	for _, value := range days {
-		peak = max(peak, value)
-	}
-	unit, suffix := float64(1), ""
-	if mode == 0 {
-		unit, suffix = 3600, "h"
-	}
-	step := max(1, math.Ceil(peak/unit/3))
-	peak = step * unit * 3
-	var labels [4]string
-	axisWidth := float32(0)
-	for i := range labels {
-		labels[i] = fmt.Sprintf("%.0f%s", float64(3-i)*step, suffix)
-		axisWidth = max(axisWidth, kit.TextWidth(c, labels[i], kit.Caption))
-	}
+func statisticsBars(days func() [7]float64, mode *ui.Signal[int], height float32, selected *ui.Signal[int]) {
+	axis := ui.NewMemo(func() struct {
+		peak      float64
+		labels    [4]string
+		axisWidth float32
+	} {
+		peak := float64(0)
+		for _, value := range days() {
+			peak = max(peak, value)
+		}
+		unit, suffix := float64(1), ""
+		if mode.Get() == 0 {
+			unit, suffix = 3600, "h"
+		}
+		step := max(1, math.Ceil(peak/unit/3))
+		peak = step * unit * 3
+		var labels [4]string
+		var axisWidth float32
+		for i := range labels {
+			labels[i] = fmt.Sprintf("%.0f%s", float64(3-i)*step, suffix)
+			axisWidth = max(axisWidth, kit.TextWidth(labels[i], kit.Caption))
+		}
+		return struct {
+			peak      float64
+			labels    [4]string
+			axisWidth float32
+		}{peak: peak, labels: labels, axisWidth: axisWidth}
+	})
 	today := time.Now()
-	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Start).Padding(8, 8, 8, 0).Children(func() {
-		ui.Box(c).Width(axisWidth).Height(height).Shrink(0).Children(func() {
-			for i, label := range labels {
-				kit.Label(c, label, kit.Caption).Absolute().Right(0).Top(float32(i)*height/3 - kit.LinePx(kit.Caption)/2).SingleLine()
+	ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Start), style.Padding(8, 8, 8, 0)).Children(func() {
+		ui.Box().Style(style.Width(func() style.Length { return style.Px(axis.Get().axisWidth) }), style.Height(height), style.NoShrink(true)).Children(func() {
+			for i := range 4 {
+				kit.Label(func() string { return axis.Get().labels[i] }, kit.Caption).Style(
+					style.Position(style.Absolute), style.Right(0),
+					style.Top(float32(i)*height/3-kit.LinePx(kit.Caption)/2),
+					style.SingleLine(true),
+				)
 			}
 		})
-		ui.Box(c).Grow(1).MinWidth(0).Children(func() {
-			for i := range labels {
-				ui.Box(c).Absolute().Left(0).Right(0).Top(float32(i) * height / float32(len(labels)-1)).Height(1).Background(kit.LineSoft).PassThrough()
+		ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+			for i := range 4 {
+				ui.Box().Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Top(float32(i)*height/3), style.Height(1), style.Background(kit.LineSoft)).PassThrough(true)
 			}
-			ui.Row(c).FillWidth().Gap(8).Children(func() {
-				for i, value := range days {
-					c.Key(i)
-					button := ui.ButtonBase(c).Grow(1).Basis(0).MinWidth(0).Padding(0).Radius(kit.RadiusS).OnClick(func() { onClick(i) })
+			ui.Row().Style(style.Width(style.Fill), style.Gap(8)).Children(func() {
+				for i := range 7 {
+					button := ui.ButtonBase().Key(i).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Padding(0), style.Radius(kit.RadiusS)).OnClick(func() { selected.Set(i) })
+					button.Tooltip(func() string {
+						value := days()[i]
+						if mode.Get() == 1 {
+							return fmt.Sprintf(locales.Launches(), int(value))
+						}
+						return playDuration(value)
+					})
 					button.Children(func() {
-						ui.Column(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
-							tooltip := playDuration(value)
-							if mode == 1 {
-								tooltip = fmt.Sprintf(locales.Launches(), int(value))
-							}
-							kit.ChartBar(c, value, peak, height, i == selected).Tooltip(tooltip)
+						ui.Column().Style(style.Width(style.Fill), style.Gap(4), style.Align(style.Center)).Children(func() {
+							reactiveChartBar(func() float64 { return days()[i] }, func() float64 { return axis.Get().peak }, height, func() bool { return selected.Get() == i })
 							day := today.AddDate(0, 0, i-6).Weekday()
 							label := []func() string{locales.Sun, locales.Mon, locales.Tue, locales.Wed, locales.Thu, locales.Fri, locales.Sat}[day]
-							color := kit.Muted
-							if i == selected {
-								color = kit.AccentText
-							}
 							if i == 6 {
 								label = locales.TodayCompact
 							}
-							kit.Label(c, label(), kit.Caption).SingleLine().Shrink(0).TextColor(color)
+							kit.Label(label(), kit.Caption).Style(
+								style.SingleLine(true), style.NoShrink(true),
+								style.TextColor(func() style.Color {
+									if selected.Get() == i {
+										return kit.AccentText
+									}
+									return kit.Muted
+								}),
+							)
 						})
 					})
 				}
@@ -196,21 +266,58 @@ func statisticsBars(c *ui.Context, days [7]float64, mode int, height float32, se
 	})
 }
 
-func statisticsActivity(c *ui.Context, activity [24]float64) {
-	var bins [12]float64
-	peak := float64(0)
-	for hour, value := range activity {
-		bins[hour/2] += value
-	}
-	for _, value := range bins {
-		peak = max(peak, value)
-	}
-	ui.Row(c).FillWidth().Gap(6).Padding(8, 8, 0, 8).Children(func() {
-		for i, value := range bins {
-			ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(4).AlignItems(ui.Center).Children(func() {
-				kit.ChartBar(c, value, peak, 72, false).Tooltip(fmt.Sprintf("%02d:00", i*2) + " · " + playDuration(value))
-				kit.Label(c, fmt.Sprintf("%02d", i*2), kit.Caption).SingleLine().Shrink(0).TextColor(kit.Muted)
+func statisticsActivity(activity func() [24]float64) {
+	binsMemo := ui.NewMemo(func() struct {
+		bins [12]float64
+		peak float64
+	} {
+		var bins [12]float64
+		var peak float64
+		for hour, value := range activity() {
+			bins[hour/2] += value
+		}
+		for _, value := range bins {
+			peak = max(peak, value)
+		}
+		return struct {
+			bins [12]float64
+			peak float64
+		}{bins: bins, peak: peak}
+	})
+	ui.Row().Style(style.Width(style.Fill), style.Gap(6), style.Padding(8, 8, 0, 8)).Children(func() {
+		for i := range 12 {
+			ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(4), style.Align(style.Center)).Children(func() {
+				reactiveChartBar(func() float64 { return binsMemo.Get().bins[i] }, func() float64 { return binsMemo.Get().peak }, 72, func() bool { return false }).Tooltip(func() string {
+					return fmt.Sprintf("%02d:00", i*2) + " · " + playDuration(binsMemo.Get().bins[i])
+				})
+				kit.Label(fmt.Sprintf("%02d", i*2), kit.Caption).Style(style.SingleLine(true), style.NoShrink(true), style.TextColor(kit.Muted))
 			})
 		}
+	})
+}
+
+func reactiveChartBar(value, peak func() float64, height float32, active func() bool) ui.Element {
+	return ui.Box().Style(style.Width(style.Fill), style.Height(height)).Children(func() {
+		ui.Box().Style(
+			style.Position(style.Absolute), style.Left(0), style.Right(0), style.Bottom(0),
+			style.Height(func() style.Length {
+				v, p := value(), peak()
+				if v > 0 && p > 0 {
+					return style.Px(max(4, height*float32(v/p)))
+				}
+				return style.Px(2)
+			}),
+			style.Background(func() style.Color {
+				if value() > 0 && peak() > 0 {
+					if active() {
+						return kit.Accent
+					}
+					return kit.ChartMuted
+				}
+				return kit.LineColor
+			}),
+			ui.Animate(&ui.Transition{Animation: kit.MotionFast, Height: true, Colors: true}),
+			style.Radius(3, 3, 0, 0),
+		)
 	})
 }

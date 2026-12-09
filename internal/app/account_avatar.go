@@ -31,6 +31,8 @@ func (a *app) loadAccountAvatar(identity account.Account) {
 		session = identity.AccessToken
 	}
 	a.avatars[identity.ID] = accountAvatar{bitmap: ui.NewBitmap(account.DefaultAvatar(identity)), skinURL: identity.SkinURL, token: token, session: session}
+	a.bump(a.accountsRev)
+	a.bump(a.homeRev)
 	if identity.Kind != account.Microsoft && identity.Kind != account.Yggdrasil {
 		return
 	}
@@ -53,6 +55,8 @@ func (a *app) loadAccountAvatar(identity account.Account) {
 			if bitmap != nil {
 				entry.bitmap = bitmap
 				a.avatars[identity.ID] = entry
+				a.bump(a.accountsRev)
+				a.bump(a.homeRev)
 			}
 			if err != nil {
 				a.logf(locales.FailedToLoadAvatarFor(), identity.Name, err)

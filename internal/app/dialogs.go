@@ -29,18 +29,29 @@ func (a *app) openInstall(version string) {
 	}
 }
 
-func (a *app) dialogsView(c *ui.Context) {
-	c.Key("install-dialog")
-	a.dialogs.install.View(c, page.InstancesData{
+func (a *app) installDialogData() page.InstancesData {
+	a.dialogsRev.Get()
+	a.instancesRev.Get()
+	a.downloadsRev.Get()
+	a.cfgRev.Get()
+	return page.InstancesData{
 		Space: a.installSpace.data, Loaders: a.loaderCatalog.data,
 		Versions: a.versions, ManifestLoading: a.manifestLoading, ManifestError: a.manifestError,
 		InstallDirectories: a.installDirectories(), Busy: a.tasksFull() || a.pathBusy,
-	}, page.InstancesActions{AssessInstall: a.assessInstall, Loaders: a.loadLoaderVersions, Install: a.install})
-	c.Key("account-dialogs")
-	a.dialogs.accounts.Dialogs(c, a.accountData(), a.accountActions(c.Services()))
-	if !a.dialogs.accounts.AddOpen() && !a.authBusy {
-		a.dialogs.pendingLaunch = nil
 	}
+}
+
+func (a *app) dialogsView() {
+	a.dialogs.install.View(a.installDialogData, page.InstancesActions{AssessInstall: a.assessInstall, Loaders: a.loadLoaderVersions, Install: a.install})
+	a.dialogs.accounts.Dialogs(a.accountData, a.accountActions())
+	ui.Watch(func() bool {
+		a.accountsRev.Get()
+		return !a.dialogs.accounts.AddOpen() && !a.authBusy
+	}, func(clear, _ bool) {
+		if clear {
+			a.dialogs.pendingLaunch = nil
+		}
+	})
 }
 
 func (a *app) resumePendingLaunch() {

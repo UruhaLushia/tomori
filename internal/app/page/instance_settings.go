@@ -1,6 +1,7 @@
 package page
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/UruhaLushia/tomori/internal/config"
@@ -19,51 +20,66 @@ type InstanceSettingsData struct {
 
 type InstanceSettings struct {
 	game Game
-	tab  int
+	tab  *ui.Signal[int]
 }
 
-func (p *InstanceSettings) View(c *ui.Context, data *InstanceSettingsData, memory systeminfo.Memory, memoryError string, java JavaData, save, close func()) {
-	if !data.Open {
-		return
+func (p *InstanceSettings) Reset() {
+	if p.tab != nil {
+		p.tab.Set(0)
 	}
-	c.Key("instance-settings:" + data.Key)
-	dialog := kit.Dialog(c, &data.Open, kit.DialogL, func(back, panel ui.Element) {
-		panel.Height(640)
+}
+
+func (p *InstanceSettings) View(data func() *InstanceSettingsData, rev *ui.Signal[uint64], memory func() (systeminfo.Memory, string), java func() JavaData, save, close func()) {
+	if p.tab == nil {
+		p.tab = ui.NewSignal(0)
+	}
+	open := dialogOpen(func() bool { return data().Open }, close)
+	enabledSig, commitEnabled := bindReader(func() bool { return data().Enabled }, func(v bool) { data().Enabled = v }, save)
+	kit.Dialog(open, kit.DialogL, func(_, panel ui.Element) {
+		panel.Key("instance-settings:" + ui.Untrack(data).Key).Style(s.Height(640))
 		panel.Children(func() {
-			ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-				kit.InstanceIcon(c, data.Icon, 36)
-				ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-					kit.Label(c, locales.InstanceSettings(), kit.Body)
-					kit.Label(c, data.Name, kit.Body).TextColor(kit.Muted).MaxLines(1).Ellipsis("…")
+			ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Center)).Children(func() {
+				ui.DynamicOn(func() *ui.Bitmap { return data().Icon }, func(icon *ui.Bitmap) {
+					kit.InstanceIcon(icon, 36)
 				})
-				kit.IconButton(c, kit.Close, false, close).Label(locales.CloseInstanceSettings())
+				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(4)).Children(func() {
+					kit.Label(locales.InstanceSettings(), kit.Body)
+					kit.Line(func() string { return data().Name }, kit.Body).Style(s.TextColor(kit.Muted))
+				})
+				kit.IconButton(kit.Close, false, close).Label(locales.CloseInstanceSettings())
 			})
-			kit.Group(c, locales.InstanceSettings(), func() {
-				hint := locales.UseGlobalSettings()
-				if data.Enabled {
-					hint = ""
+			kit.Group(locales.InstanceSettings(), func() {
+				hint := func() string {
+					if data().Enabled {
+						return ""
+					}
+					return locales.UseGlobalSettings()
 				}
-				kit.SettingRow(c, locales.CustomSettings(), hint, func() { kit.Switch(c, &data.Enabled).Label(locales.UseCustomSettings()).OnChange(save) })
+				kit.SettingRow(locales.CustomSettings(), hint, func() {
+					kit.Switch(enabledSig).Label(locales.UseCustomSettings()).OnChange(commitEnabled)
+				})
 			})
-			ui.Row(c).FillWidth().Children(func() {
-				c.Key("instance-settings-tabs")
-				kit.Segmented(c, &p.tab, locales.Game(), "Java")
+			ui.Row().Style(s.Width(s.Fill)).Children(func() {
+				kit.Segmented(p.tab, locales.Game(), "Java").Key("instance-settings-tabs")
 			})
-			c.Key(p.tab)
-			cfg := &data.Config
-			if !data.Enabled {
-				cfg = &data.Inherited
+			cfgFn := func() *config.Config {
+				d := data()
+				if !d.Enabled {
+					return &d.Inherited
+				}
+				return &d.Config
 			}
-			kit.PageMotion(c, kit.Scroll(c, func() {
-				if p.tab == 1 {
-					javaSettings(c, cfg, java, save)
-				} else {
-					p.game.settings(c, cfg, memory, memoryError, data.Isolation, save)
-				}
-			})).Disabled(!data.Enabled)
+			kit.PageMotion(kit.Scroll(func() {
+				ui.DynamicOn(p.tab.Get, func(tab int) {
+					ui.Column().Key(tab).Style(s.Width(s.Fill), s.NoShrink(true), s.Gap(kit.S24)).Children(func() {
+						if tab == 1 {
+							javaSettings(cfgFn, rev, java, save)
+						} else {
+							p.game.settings(cfgFn, rev, memory, func() bool { return data().Isolation }, save)
+						}
+					})
+				})
+			})).Disabled(func() bool { return !data().Enabled })
 		})
 	})
-	if dialog.Dismissed() {
-		close()
-	}
 }

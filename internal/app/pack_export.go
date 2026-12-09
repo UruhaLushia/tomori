@@ -11,7 +11,6 @@ import (
 	"github.com/UruhaLushia/tomori/internal/minecraft"
 	"github.com/UruhaLushia/tomori/locales"
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
 )
 
 type packExportState struct {
@@ -38,6 +37,7 @@ func (a *app) openPackExport(key string) {
 	a.packExport.request++
 	a.packExport.data = page.PackExportData{Open: true, Key: key, Source: instance.Name, Request: launcher.PackExport{Name: instance.Name, Version: version, Description: instance.Description, Format: "mrpack", Directory: directory, Filename: launcher.ExportFilename(instance.Name), References: true}}
 	a.pathBusy = true
+	a.bump(a.dialogsRev)
 }
 
 func (a *app) closePackExport() {
@@ -52,6 +52,7 @@ func (a *app) closePackExport() {
 		a.closeDirectoryPicker()
 	}
 	a.pathBusy = a.pathDialogsOpen()
+	a.bump(a.dialogsRev)
 }
 
 func (a *app) exportPack() {
@@ -62,6 +63,7 @@ func (a *app) exportPack() {
 	instance, ok := a.instanceByKey(s.data.Key)
 	if !ok {
 		s.data.Error = locales.InstanceDirectoryChangedRefreshAndTryAgain()
+		a.bump(a.dialogsRev)
 		return
 	}
 	request, viewID := s.data.Request, s.request
@@ -70,6 +72,7 @@ func (a *app) exportPack() {
 		return
 	}
 	s.data.Busy, s.data.Error, s.operation = true, "", token
+	a.bump(a.dialogsRev)
 	service := a.newService()
 	a.workers.Go(func() {
 		defer service.Close()
@@ -80,6 +83,7 @@ func (a *app) exportPack() {
 				}
 				d := &a.packExport.data
 				d.Bytes, d.Files, d.Identifying = p.Done, p.FilesDone, p.Stage == "export-identify"
+				a.bump(a.dialogsRev)
 			})
 		})
 		a.win.Update(func() {
@@ -92,16 +96,21 @@ func (a *app) exportPack() {
 				if !errors.Is(err, context.Canceled) {
 					d.Error = err.Error()
 				}
+				a.bump(a.dialogsRev)
 				return
 			}
 			d.Path = result.Path
+			a.bump(a.dialogsRev)
 		})
 		a.finishOperation(token, err)
 	})
 }
 
-func (a *app) packExportView(c *ui.Context) {
-	page.PackExport(c, &a.packExport.data, page.PackExportActions{Save: a.exportPack, Close: a.closePackExport, Browse: func() {
+func (a *app) packExportView() {
+	page.PackExport(func() *page.PackExportData {
+		a.dialogsRev.Get()
+		return &a.packExport.data
+	}, page.PackExportActions{Save: a.exportPack, Close: a.closePackExport, Browse: func() {
 		if a.packExport.data.Open && !a.packExport.data.Busy {
 			a.openDirectoryPicker(pickerPackExport, a.packExport.data.Request.Directory)
 		}
@@ -122,4 +131,5 @@ func (a *app) chooseExportDirectory(directory string, request uint64) {
 	}
 	a.packExport.data.Request.Directory = filepath.Clean(directory)
 	a.packExport.data.Error = ""
+	a.bump(a.dialogsRev)
 }

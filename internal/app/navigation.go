@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/i18n"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/UruhaLushia/tomori/internal/config"
@@ -116,116 +117,186 @@ func sectionIcon(section int) *ui.SVG {
 	return kit.Grid
 }
 
-func (a *app) sidebarOpen() bool {
-	return a.cfg.Appearance.Navigation == config.NavSidebar || a.cfg.Appearance.Navigation == config.NavIconSidebar
+func (a *app) sidebar() {
+	ui.DynamicOn(a.navMode.Get, func(mode int) {
+		switch mode {
+		case config.NavIconSidebar:
+			a.iconSidebar()
+		case config.NavSidebar:
+			a.fullSidebar()
+		}
+	})
 }
 
-func (a *app) sidebar(c *ui.Context) {
-	if !a.sidebarOpen() {
-		return
-	}
-	if a.cfg.Appearance.Navigation == config.NavIconSidebar {
-		c.Key("navigation-rail")
-		ui.Column(c).Width(48).Shrink(0).FillHeight().Padding(8).Gap(4).Radius(kit.RadiusL).Border(1, kit.LineSoft).Background(kit.Surface).Children(func() {
-			for i, section := range sections {
-				c.Key(i)
-				kit.SideNavIconButton(c, sectionIcon(i), a.section == i, func() { a.goPage(section.page) }).Size(32, 32).Label(section.name()).Tooltip(section.name()) // nav:shell
+func (a *app) iconSidebar() {
+	ui.Column().Key("navigation-rail").Style(style.Width(48), style.NoShrink(true), style.Height(style.Fill), style.Padding(8), style.Gap(4), style.Radius(kit.RadiusL), style.BorderWidth(1), style.BorderColor(kit.LineSoft), style.Background(kit.Surface)).Children(func() {
+		for i, section := range sections {
+			sec := section
+			idx := i
+			kit.SideNavIconButton(sectionIcon(idx), func() bool { return a.section.Get() == idx }, func() { a.goPage(sec.page) }).
+				Key(idx).Style(style.Size(32, 32)).Label(sec.name()).Tooltip(sec.name()) // nav:shell
+		}
+	})
+}
+
+func (a *app) fullSidebar() {
+	animOpen := ui.Animate(&ui.Transition{Animation: kit.LayoutAnimation(sidebarAnimation), Pose: true})
+	animClose := ui.Animate(&ui.Transition{Animation: kit.LayoutAnimation(sidebarCloseAnimation), Pose: true})
+	el := ui.Column().Key("navigation-sidebar").Style(
+		style.Width(func() style.Length {
+			kit.ScaleVersion.Get()
+			width := float32(sidebarWidth)
+			if strings.HasPrefix(strings.ToLower(i18n.Locale()), "en") {
+				width = 184
 			}
-		})
-		return
-	}
-	width := float32(sidebarWidth)
-	if strings.HasPrefix(strings.ToLower(i18n.Locale()), "en") {
-		width = 184
-	}
-	for _, section := range sections {
-		w, _ := c.MeasureText(1<<20, ui.Span{Text: section.name(), Size: kit.FontPx(kit.Strong), Weight: 600})
-		width = max(width, w+56)
-		for _, item := range section.items {
-			w, _ := c.MeasureText(1<<20, ui.Span{Text: item.name(), Size: kit.FontPx(kit.Strong), Weight: 600})
-			width = max(width, w+56)
-		}
-	}
-	el := ui.Column(c.Key("navigation-sidebar")).Width(width).Shrink(0).FillHeight().Radius(kit.RadiusL).Border(1, kit.LineSoft).Clip().Background(kit.Surface)
+			st := style.Of(style.FontSize(kit.FontPx(kit.Strong)), style.FontWeight(600))
+			for _, sec := range sections {
+				width = max(width, ui.ShapeText(sec.name(), st, 1<<20).Width+56)
+				for _, item := range sec.items {
+					width = max(width, ui.ShapeText(item.name(), st, 1<<20).Width+56)
+				}
+			}
+			return style.Px(width)
+		}),
+		style.NoShrink(true), style.Height(style.Fill), style.Radius(kit.RadiusL),
+		style.BorderWidth(1), style.BorderColor(kit.LineSoft), style.Overflow(style.Clip), style.Background(kit.Surface),
+	)
 	el.Children(func() {
-		rowHeight := kit.ControlH()
-		height := 16 + float32(len(sections))*(rowHeight+4) - 4
-		if a.openSection >= 0 && a.openSection < len(sections) {
-			height += sidebarMenuHeight(a.openSection, rowHeight)
-		}
-		ui.Scroll(c).Scrollbars(false).Fill().Children(func() {
-			ui.Box(c).FillWidth().Height(height).Shrink(0).Padding(8).Children(func() {
-				y := float32(0)
+		ui.ScrollView().Scrollbars(false).Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			ui.Box().Style(
+				style.Width(style.Fill),
+				style.Height(func() style.Length {
+					kit.ScaleVersion.Get()
+					rowHeight := kit.ControlH()
+					height := 16 + float32(len(sections))*(rowHeight+4) - 4
+					if open := a.openSection.Get(); open >= 0 && open < len(sections) {
+						height += sidebarMenuHeight(open)
+					}
+					return style.Px(height)
+				}),
+				style.NoShrink(true), style.Padding(8),
+			).Children(func() {
 				for si := range sections {
-					animation := sidebarCloseAnimation
-					if a.openSection >= 0 && a.openSection < si {
-						animation = sidebarAnimation
-					}
-					c.Key(si)
-					ui.Column(c).Absolute().Top(8).Left(8).Right(8).Height(rowHeight).
-						AnimatePose(ui.Pose{Y: y}, kit.LayoutAnimation(animation)).
-						Children(func() { a.sectionRow(c, si, rowHeight) })
-					y += rowHeight + 4
-					if a.openSection == si {
-						y += sidebarMenuHeight(si, rowHeight)
-					}
+					idx := si
+					ui.Column().Key(idx).Style(
+						style.Position(style.Absolute), style.Top(8), style.Left(8), style.Right(8),
+						style.Height(func() style.Length {
+							kit.ScaleVersion.Get()
+							return style.Px(kit.ControlH())
+						}),
+						style.Y(func() float32 {
+							kit.ScaleVersion.Get()
+							rowHeight := kit.ControlH()
+							y := float32(idx) * (rowHeight + 4)
+							if open := a.openSection.Get(); open >= 0 && open < idx {
+								y += sidebarMenuHeight(open)
+							}
+							return y
+						}),
+						style.Dynamic(func() style.Attr {
+							if open := a.openSection.Get(); open >= 0 && open < idx {
+								return animOpen
+							}
+							return animClose
+						}),
+					).Children(func() { a.sectionRow(idx) })
 				}
 			})
 		})
 	})
 }
 
-func sidebarMenuHeight(si int, rowHeight float32) float32 {
+func sidebarMenuHeight(si int) float32 {
 	return float32(len(sections[si].items)) * (kit.TabH() + 4)
 }
 
-func (a *app) sectionRow(c *ui.Context, si int, rowHeight float32) {
-	s := sections[si]
-	open := a.openSection == si
-	active := a.section == si && len(s.items) == 0
-	row := kit.NavRow(c, sectionIcon(si), s.name(), active, func() {
-		if a.section != si || len(s.items) == 0 {
-			a.goPage(s.page) // nav:shell
+func (a *app) sectionRow(si int) {
+	sec := sections[si]
+	open := func() bool { return a.openSection.Get() == si }
+	active := func() bool { return a.section.Get() == si && len(sec.items) == 0 }
+	row := kit.NavRow(sectionIcon(si), sec.name(), active, func() {
+		if a.section.Peek() != si || len(sec.items) == 0 {
+			a.goPage(sec.page) // nav:shell
 		}
-	}).Height(rowHeight).Shrink(0)
-	if len(s.items) > 0 {
+	}).Style(
+		style.Height(func() style.Length {
+			kit.ScaleVersion.Get()
+			return style.Px(kit.ControlH())
+		}),
+		style.NoShrink(true),
+	)
+	if len(sec.items) > 0 {
 		row.Expanded(open)
-	}
-	if len(s.items) > 0 {
-		height := sidebarMenuHeight(si, rowHeight)
-		y := -height
-		animation := sidebarCloseAnimation
-		if open {
-			y = 0
-			animation = sidebarAnimation
+		height := func() float32 {
+			kit.ScaleVersion.Get()
+			return sidebarMenuHeight(si)
 		}
-		ui.Box(c).Absolute().Top(rowHeight).Left(0).Right(0).Height(height).ClipY().PassThrough().
-			AnimatePose(ui.Pose{Y: y}, kit.LayoutAnimation(animation)).Children(func() {
-			ui.Column(c).FillWidth().Height(height).AnimatePose(ui.Pose{Y: -y}, kit.LayoutAnimation(animation)).Children(func() {
-				selected := -1
-				for index, item := range s.items {
-					if a.page == item.page {
-						selected = index
-					}
-				}
-				kit.NavSubGroup(c, selected, func() {
-					for index, item := range s.items {
-						c.Key(item.page)
-						itemRow := kit.NavSubRow(c, item.name(), a.page == item.page, func() {
-							if open {
-								a.goPage(item.page) // nav:shell
-							}
-						}).Shrink(0)
-						itemPose := ui.Pose{Y: -4, Fade: 0}
-						itemAnimation := sidebarCloseAnimation
-						if open {
-							itemPose = ui.Pose{}
-							itemAnimation = sidebarAnimation
-							itemAnimation.Delay = time.Duration(index) * 16 * time.Millisecond
+		y := func() float32 {
+			if open() {
+				return 0
+			}
+			return -height()
+		}
+		boxAnim := ui.Animate(&ui.Transition{Animation: kit.LayoutAnimation(sidebarAnimation), Pose: true})
+		ui.Box().Style(
+			style.Position(style.Absolute),
+			style.Top(func() style.Length {
+				kit.ScaleVersion.Get()
+				return style.Px(kit.ControlH())
+			}),
+			style.Left(0), style.Right(0),
+			style.Height(func() style.Length { return style.Px(height()) }),
+			style.Overflow(style.ClipY),
+			style.Y(y),
+			boxAnim,
+		).PassThrough(true).Children(func() {
+			ui.Column().Style(
+				style.Width(style.Fill),
+				style.Height(func() style.Length { return style.Px(height()) }),
+				style.Y(func() float32 { return -y() }),
+				boxAnim,
+			).Children(func() {
+				selected := func() int {
+					p := a.page.Get()
+					for index, item := range sec.items {
+						if p == item.page {
+							return index
 						}
-						itemRow.AnimatePose(itemPose, kit.LayoutAnimation(itemAnimation))
 					}
-				}).Margin(4, 0, 0, 0).AnimatePose(ui.Pose{Fade: boolFloat(!open)}, kit.LayoutAnimation(sidebarFadeAnimation))
+					return -1
+				}
+				kit.NavSubGroup(selected, func() {
+					for index, item := range sec.items {
+						it := item
+						openAnim := sidebarAnimation
+						openAnim.Delay = time.Duration(index) * 16 * time.Millisecond
+						openTrans := ui.Animate(&ui.Transition{Animation: kit.LayoutAnimation(openAnim), Colors: true, Position: true, Pose: true})
+						closeTrans := ui.Animate(&ui.Transition{Animation: kit.LayoutAnimation(sidebarCloseAnimation), Colors: true, Position: true, Pose: true})
+						kit.NavSubRow(it.name(), func() bool { return a.page.Get() == it.page }, func() {
+							if a.openSection.Peek() == si {
+								a.goPage(it.page) // nav:shell
+							}
+						}).Key(it.page).Style(
+							style.NoShrink(true),
+							style.Y(func() float32 {
+								if open() {
+									return 0
+								}
+								return -4
+							}),
+							style.Dynamic(func() style.Attr {
+								if open() {
+									return openTrans
+								}
+								return closeTrans
+							}),
+						)
+					}
+				}).Style(
+					style.Margin(4, 0, 0, 0),
+					style.Opacity(func() float32 { return boolFloat(open()) }),
+					ui.Animate(&ui.Transition{Animation: kit.LayoutAnimation(sidebarFadeAnimation), Opacity: true}),
+				)
 			})
 		})
 	}
@@ -235,19 +306,20 @@ func (a *app) goPage(page int) {
 	if page == pageInstances {
 		a.closeInstanceDetail()
 	}
-	if a.page == page {
+	cur := a.page.Peek()
+	if cur == page {
 		return
 	}
 	a.pageDirection = 1
-	if pageOrder(page) < pageOrder(a.page) {
+	if pageOrder(page) < pageOrder(cur) {
 		a.pageDirection = -1
 	}
-	if a.page == pageHome {
+	if cur == pageHome {
 		a.pages.home.CloseSwitcher()
 		a.cancelHomeScan()
 		a.home.loadedAt = time.Time{}
 	}
-	if a.page == pageInstances {
+	if cur == pageInstances {
 		a.pages.instances.CancelInteractions()
 		a.cancelHomeScan()
 		a.icons.invalidate()
@@ -257,13 +329,13 @@ func (a *app) goPage(page int) {
 		a.closeScreenshotEdit()
 		a.releaseInstanceMedia()
 	}
-	if a.page == pageLogs {
+	if cur == pageLogs {
 		a.releaseLogHistory()
 	}
-	if a.page == pageAppearance {
+	if cur == pageAppearance {
 		a.cancelZoomOutline()
 	}
-	if a.page == pageAccount {
+	if cur == pageAccount {
 		a.closeAppearance()
 		a.closeExternalAuth()
 	}
@@ -273,13 +345,14 @@ func (a *app) goPage(page int) {
 	if page == pageAppearance {
 		a.loadFonts()
 	}
-	a.page = page
-	a.sectionScroll = ui.ScrollState{}
-	a.section = sectionOf(page)
-	if len(sections[a.section].items) > 0 {
-		a.openSection = a.section
+	a.page.Set(page)
+	a.sectionScroll.ScrollTo(0, 0)
+	sec := sectionOf(page)
+	a.section.Set(sec)
+	if len(sections[sec].items) > 0 {
+		a.openSection.Set(sec)
 	} else {
-		a.openSection = -1
+		a.openSection.Set(-1)
 	}
 }
 

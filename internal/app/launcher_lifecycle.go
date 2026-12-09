@@ -4,15 +4,20 @@ import (
 	"bytes"
 	"image/png"
 
-	"github.com/UruhaLushia/tomori/internal/app/page"
 	"github.com/UruhaLushia/tomori/internal/config"
 	"github.com/UruhaLushia/tomori/internal/kit"
 	"github.com/UruhaLushia/tomori/locales"
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 func (a *app) closeViews() {
+	if a.zoomToastCancel != nil {
+		a.zoomToastCancel()
+		a.zoomToastCancel = nil
+	}
+	a.toastCtx = nil
 	a.closeFPSWindow()
 	a.cancelZoomOutline()
 	a.cancelHomeScan()
@@ -113,9 +118,8 @@ func (a *app) hideLauncher() {
 func (a *app) backgroundLauncher() {
 	a.cancelHomeScan()
 	a.icons.release()
-	a.downloadOpen = false
+	a.downloadOpen.Set(false)
 	a.discardCompletedOperations()
-	a.pages.downloadTasks = page.DownloadTasks{}
 	a.releaseInstanceMedia()
 }
 
@@ -144,8 +148,8 @@ func (a *app) ensureTray() {
 	if a.tray != nil || a.trayFailed {
 		return
 	}
-	icon := ui.Render(func(c *ui.Context) {
-		ui.Box(c).Fill().Center().Children(func() { ui.Icon(c, kit.Cube).FontSize(20).TextColor(kit.AccentText) })
+	icon := ui.Render(func() {
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() { ui.Icon(kit.Cube).Style(s.FontSize(20), s.TextColor(kit.AccentText)) })
 	}, 32, 32, 1)
 	var data bytes.Buffer
 	if err := png.Encode(&data, icon); err != nil {

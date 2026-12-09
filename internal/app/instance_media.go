@@ -39,6 +39,7 @@ func (a *app) releaseInstanceMedia() {
 	s.worlds, s.worldPending, s.data.Worlds = nil, nil, nil
 	s.thumbnailBytes = 0
 	a.closeScreenshotPreview()
+	a.bump(a.instancesRev)
 }
 
 func (a *app) contentMediaContext() context.Context {
@@ -109,6 +110,7 @@ func (a *app) loadWorldMetadata(file instancecontent.File) {
 			s.thumbnailClock++
 			s.worlds[file.Path] = contentWorld{stamp, world, s.thumbnailClock}
 			s.data.Worlds[file.Path] = world
+			a.bump(a.instancesRev)
 		})
 	})
 }
@@ -166,6 +168,7 @@ func (a *app) loadContentThumbnail(file instancecontent.File) {
 			}
 			delete(s.pending, file.Cover)
 			s.storeThumbnail(file.Cover, stamp, bitmap, cost)
+			a.bump(a.instancesRev)
 		})
 	})
 }
@@ -214,6 +217,7 @@ func (a *app) previewScreenshot(path string) {
 	ctx, cancel := context.WithCancel(a.contentMediaContext())
 	s.previewCancel = cancel
 	s.data.PreviewPath, s.data.PreviewLoading = path, true
+	a.bump(a.instancesRev)
 	token, lane, root := s.previewRequest, s.mediaLane, s.data.Root
 	a.workers.Go(func() {
 		defer cancel()
@@ -240,6 +244,7 @@ func (a *app) previewScreenshot(path string) {
 			if err != nil {
 				s.data.PreviewError = locales.CannotPreviewThisImage()
 			}
+			a.bump(a.instancesRev)
 		})
 	})
 }
@@ -251,6 +256,10 @@ func (a *app) closeScreenshotPreview() {
 		s.previewCancel = nil
 	}
 	s.previewRequest++
+	changed := s.data.PreviewPath != "" || s.data.PreviewError != "" || s.data.Preview != nil || s.data.PreviewLoading
 	s.data.PreviewPath, s.data.PreviewError = "", ""
 	s.data.Preview, s.data.PreviewLoading = nil, false
+	if changed {
+		a.bump(a.instancesRev)
+	}
 }

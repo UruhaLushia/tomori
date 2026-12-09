@@ -14,6 +14,8 @@ import (
 func (a *app) scanInstalled() {
 	a.instancesReady = false
 	a.icons.invalidate()
+	a.bump(a.instancesRev)
+	a.bump(a.homeRev)
 	if a.scanCancel != nil {
 		a.scanCancel()
 	}
@@ -68,6 +70,9 @@ func (a *app) scanInstalled() {
 				a.logf(locales.InstanceScan(), err)
 			}
 			a.drainLaunchRequests()
+			a.bump(a.instancesRev)
+			a.bump(a.homeRev)
+			a.bump(a.downloadsRev)
 		})
 	})
 }
@@ -86,6 +91,9 @@ func (a *app) normalizeCurrentVersion() {
 	if a.cfg.Directories.SelectedInstance != id {
 		a.cfg.Directories.SelectedInstance = id
 		a.saveConfig()
+		a.bump(a.cfgRev)
+		a.bump(a.instancesRev)
+		a.bump(a.homeRev)
 	}
 }
 
@@ -99,6 +107,8 @@ func (a *app) loadManifest() {
 	a.manifestID++
 	token := a.manifestID
 	a.manifestLoading, a.manifestError = true, ""
+	a.bump(a.downloadsRev)
+	a.bump(a.instancesRev)
 	service := a.newService()
 	ctx, cancel := context.WithTimeout(a.ctx, 90*time.Second)
 	a.manifestCancel = cancel
@@ -118,6 +128,8 @@ func (a *app) loadManifest() {
 			if manifest != nil {
 				a.versions = manifest.Versions
 			}
+			a.bump(a.downloadsRev)
+			a.bump(a.instancesRev)
 		})
 	})
 }

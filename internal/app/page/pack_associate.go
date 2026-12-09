@@ -4,11 +4,13 @@ import (
 	"path/filepath"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
 	"github.com/UruhaLushia/tomori/internal/kit"
 	"github.com/UruhaLushia/tomori/internal/modpack"
 	"github.com/UruhaLushia/tomori/internal/packcatalog"
 	"github.com/UruhaLushia/tomori/locales"
-	"github.com/egoist/mygo/ui"
 )
 
 type PackAssociateData struct {
@@ -23,83 +25,101 @@ type PackAssociateActions struct {
 	Choose                             func(packcatalog.Version)
 }
 
-type PackAssociate struct{ versions ui.ListState }
+func PackAssociate(data func() *PackAssociateData, actions PackAssociateActions) {
+	open := dialogOpen(func() bool { return data().Open }, actions.Close)
+	kit.Dialog(open, kit.DialogM, func(_, panel ui.Element) {
+		urlSig, commitURL := bindReader(func() string { return data().URL }, func(v string) { data().URL = v }, actions.Changed)
+		optSig, commitOpt := bindReader(func() bool { return data().Optional }, func(v bool) { data().Optional = v }, nil)
+		confSig, commitConf := bindReader(func() bool { return data().Confirmed }, func(v bool) { data().Confirmed = v }, nil)
 
-func (p *PackAssociate) View(c *ui.Context, data *PackAssociateData, actions PackAssociateActions) {
-	if !data.Open {
-		return
-	}
-	c.Key("pack-associate:" + data.Key)
-	dialog := kit.Dialog(c, &data.Open, kit.DialogM, func(_, panel ui.Element) {
-		panel.Height(560).Gap(8)
-		panel.Children(func() {
-			kit.DialogHeader(c, locales.LinkModpack(), actions.Close)
-			kit.Label(c, data.Name, kit.Body).TextColor(kit.Muted).MaxLines(1).Ellipsis("…")
-			if data.Busy {
-				ui.Column(c).Grow(1).FillWidth().Center().Gap(12).Children(func() {
-					ui.Spinner(c)
-					kit.Label(c, data.Status, kit.Body).TextColor(kit.Muted).MaxLines(2).Wrap()
-				})
-				return
-			}
-			ui.Row(c).FillWidth().Gap(8).Children(func() {
-				c.Key("url")
-				kit.Input(c, &data.URL).Grow(1).MinWidth(0).Placeholder(locales.ModpackProjectOrVersionPage()).Label(locales.ModpackUrl()).Disabled(data.Loading).OnChange(actions.Changed).OnSubmit(actions.Read)
-				kit.Button(c, locales.Read(), actions.Read).Disabled(data.Loading || strings.TrimSpace(data.URL) == "")
-			})
-			if data.Loading {
-				ui.Spinner(c).Size(16, 16)
-			}
-			if data.Error != "" {
-				kit.ErrorText(c, data.Error).MaxLines(3).Ellipsis("…")
-			}
-			if len(data.Versions) == 0 {
-				kit.Label(c, locales.LinkToAnOnlineModpackToEnableUpdateChecks(), kit.Body).TextColor(kit.Muted)
-				ui.Spacer(c)
-				return
-			}
-			kit.Label(c, locales.InstalledVersion(), kit.Body)
-			ui.List(c, &p.versions, len(data.Versions)).Grow(1).MinHeight(40).FillWidth().Padding(0, kit.ScrollbarGutter, 0, 0).ItemKey(func(i int) any { return data.Versions[i].ID }).Scrollbars(false).Rows(func(row ui.ListRow) {
-				v := data.Versions[row.Index]
-				c := row.Context
-				button := kit.RowButton(c, "", data.Selected == v.ID, func() { actions.Choose(v) }).FillWidth().Padding(8, 12).Justify(ui.Start).Disabled(data.Loading)
-				if data.Selected == v.ID {
-					button.Background(kit.AccentSoft)
-				} else if button.Hovered() {
-					button.Background(kit.Hover)
-				}
-				button.Children(func() {
-					ui.Column(c).FillWidth().Gap(4).Children(func() {
-						kit.Label(c, v.Name, kit.Body).MaxLines(1).Ellipsis("…")
-						kit.Label(c, v.Number, kit.Body).TextColor(kit.Muted).MaxLines(1).Ellipsis("…")
+		panel.Key("pack-associate:"+ui.Untrack(func() string { return data().Key })).
+			Style(s.Height(560), s.Gap(8)).
+			Children(func() {
+				kit.DialogHeader(locales.LinkModpack(), actions.Close)
+				kit.Label(func() string { return data().Name }, kit.Body).Style(s.TextColor(kit.Muted), s.MaxLines(1), s.Ellipsis("…"))
+				ui.Show(func() bool { return data().Busy }, func() {
+					ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(12)).Children(func() {
+						ui.Spinner()
+						kit.Label(func() string { return data().Status }, kit.Body).Style(s.TextColor(kit.Muted), s.MaxLines(2), s.Wrap(true))
+					})
+				}, func() {
+					ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+						kit.Input(urlSig).
+							Placeholder(locales.ModpackProjectOrVersionPage()).
+							OnChange(commitURL).
+							OnSubmit(actions.Read).
+							Key("url").
+							Style(s.Grow(1), s.MinWidth(0)).
+							Label(locales.ModpackUrl()).
+							Disabled(func() bool { return data().Loading })
+						kit.Button(locales.Read(), actions.Read).Disabled(func() bool {
+							return data().Loading || strings.TrimSpace(urlSig.Get()) == ""
+						})
+					})
+					ui.Show(func() bool { return data().Loading }, func() {
+						ui.Spinner().Style(s.Width(16), s.Height(16))
+					})
+					ui.Show(func() bool { return data().Error != "" }, func() {
+						kit.ErrorText(func() string { return data().Error }).Style(s.MaxLines(3), s.Ellipsis("…"))
+					})
+					ui.Show(func() bool { return len(data().Versions) == 0 }, func() {
+						kit.Label(locales.LinkToAnOnlineModpackToEnableUpdateChecks(), kit.Body).Style(s.TextColor(kit.Muted))
+						ui.Spacer()
+					}, func() {
+						kit.Label(locales.InstalledVersion(), kit.Body)
+						ui.List(func() []packcatalog.Version { return data().Versions }, func(v packcatalog.Version) string { return v.ID }, func(v packcatalog.Version, _ ui.ListRow) {
+							selected := func() bool { return data().Selected == v.ID }
+							button := kit.RowButton("", selected, func() { actions.Choose(v) }).Style(
+								s.Width(s.Fill), s.Padding(8, 12), s.Justify(s.Start),
+							).Disabled(func() bool { return data().Loading })
+							button.Children(func() {
+								ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+									kit.Label(v.Name, kit.Body).Style(s.MaxLines(1), s.Ellipsis("…"))
+									kit.Label(v.Number, kit.Body).Style(s.TextColor(kit.Muted), s.MaxLines(1), s.Ellipsis("…"))
+								})
+							})
+						}).Scrollbars(false).Style(s.Grow(1), s.MinHeight(40), s.Width(s.Fill), s.Padding(0, kit.ScrollbarGutter, 0, 0))
+						ui.Show(func() bool { return data().Selected != "" }, func() {
+							ui.Show(func() bool { return data().Info.Format != "" }, func() {
+								kit.Label(func() string {
+									info := data().Info
+									label := "Minecraft " + packVersion(info.GameVersion)
+									if loader := info.LoaderLabel(); loader != "" {
+										label += " · " + loader
+									}
+									return label
+								}, kit.Body).Style(s.TextColor(kit.Muted), s.MaxLines(2), s.Wrap(true))
+							})
+							ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+								kit.Label(func() string {
+									if p := data().Path; p != "" {
+										return filepath.Base(p)
+									}
+									return locales.SelectTheArchiveForThisVersion()
+								}, kit.Body).Style(s.Grow(1), s.MinWidth(0), s.TextColor(kit.Muted), s.MaxLines(1), s.Ellipsis("…"))
+								kit.Button(locales.ChooseFiles(), actions.Browse).Disabled(func() bool { return data().Loading })
+							})
+							ui.Checkbox(optSig, locales.IncludeOptionalFiles()).
+								Disabled(func() bool { return data().Loading }).
+								OnChange(commitOpt)
+							ui.Checkbox(confSig, locales.ThisIsTheCurrentlyInstalledVersion()).
+								Disabled(func() bool { d := data(); return d.Loading || d.Info.Format == "" }).
+								OnChange(commitConf)
+						})
+						kit.DialogFooter(func() {
+							kit.Primary(locales.Link(), func() {
+								commitOpt()
+								commitConf()
+								if actions.Save != nil {
+									actions.Save()
+								}
+							}).Disabled(func() bool {
+								d := data()
+								return d.Loading || !confSig.Get() || d.Info.Format == ""
+							})
+						})
 					})
 				})
 			})
-			if data.Selected != "" {
-				if data.Info.Format != "" {
-					label := "Minecraft " + packVersion(data.Info.GameVersion)
-					if loader := data.Info.LoaderLabel(); loader != "" {
-						label += " · " + loader
-					}
-					kit.Label(c, label, kit.Body).TextColor(kit.Muted).MaxLines(2).Wrap()
-				}
-				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-					label := locales.SelectTheArchiveForThisVersion()
-					if data.Path != "" {
-						label = filepath.Base(data.Path)
-					}
-					kit.Label(c, label, kit.Body).Grow(1).MinWidth(0).TextColor(kit.Muted).MaxLines(1).Ellipsis("…")
-					kit.Button(c, locales.ChooseFiles(), actions.Browse).Disabled(data.Loading)
-				})
-				ui.Checkbox(c, &data.Optional, locales.IncludeOptionalFiles()).Disabled(data.Loading)
-				ui.Checkbox(c, &data.Confirmed, locales.ThisIsTheCurrentlyInstalledVersion()).Disabled(data.Loading || data.Info.Format == "")
-			}
-			kit.DialogFooter(c, func() {
-				kit.Primary(c, locales.Link(), actions.Save).Disabled(data.Loading || !data.Confirmed || data.Info.Format == "")
-			})
-		})
 	})
-	if dialog.Dismissed() {
-		actions.Close()
-	}
 }

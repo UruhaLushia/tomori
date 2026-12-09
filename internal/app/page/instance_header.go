@@ -1,6 +1,7 @@
 package page
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/UruhaLushia/tomori/internal/kit"
@@ -8,35 +9,53 @@ import (
 	"github.com/UruhaLushia/tomori/locales"
 )
 
-func (p *Instances) instanceHeader(c *ui.Context, v minecraft.Instance, data InstancesData, actions InstancesActions) {
-	if actions.LoadIcon != nil {
-		actions.LoadIcon(v)
-	}
-	compact := kit.Compact(c)
-	ui.Column(c).FillWidth().Shrink(0).Gap(kit.Gap(c)).Children(func() {
-		if !p.inline {
-			kit.BackBar(c, locales.Library(), func() { p.leaveDetail(actions) }, nil)
+func (p *Instances) instanceHeader(vFn func() minecraft.Instance, data func() InstancesData, actions InstancesActions) {
+	ui.Watch(func() string { return vFn().Key() }, func(key, _ string) {
+		if key != "" && actions.LoadIcon != nil {
+			actions.LoadIcon(ui.Untrack(vFn))
 		}
-		ui.Row(c).FillWidth().Gap(16).AlignItems(ui.Center).Children(func() {
-			iconSize := float32(48)
-			if compact {
-				iconSize = 40
-			}
-			kit.InstanceIcon(c, data.Icons[v.Key()], iconSize)
-			ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(4).Children(func() {
-				kit.Line(c, v.Name, kit.Heading).ContentTransition(kit.ValueMotion)
-				instanceStatus(c, v, data)
-			})
-			ui.Row(c).Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
-				if !compact {
-					kit.IconButton(c, kit.Folder, false, func() { actions.Open(instanceRoot(v, data)) }).Label(locales.OpenFolder()).Tooltip(locales.OpenFolder())
-					kit.IconButton(c, kit.Sliders, false, func() { actions.Settings(v.Key()) }).Label(locales.InstanceSettings()).Tooltip(locales.InstanceSettings())
+	})
+	ui.Column().Style(s.Width(s.Fill), s.NoShrink(true), s.Gap(kit.Gap())).Children(func() {
+		ui.Show(func() bool { return !p.inline.Get() }, func() {
+			kit.BackBar(locales.Library(), func() { p.leaveDetail(actions) }, nil)
+		})
+		ui.Row().Style(s.Width(s.Fill), s.Gap(16), s.Align(s.Center)).Children(func() {
+			ui.DynamicOn(func() struct {
+				icon *ui.Bitmap
+				size float32
+			} {
+				sz := float32(48)
+				if kit.Compact() {
+					sz = 40
 				}
-				p.instanceIconMenu(c, v, data, actions)
-				instanceLaunchButton(c, v, data, actions)
+				return struct {
+					icon *ui.Bitmap
+					size float32
+				}{data().Icons[vFn().Key()], sz}
+			}, func(st struct {
+				icon *ui.Bitmap
+				size float32
+			}) {
+				kit.InstanceIcon(st.icon, st.size)
+			})
+			ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(4)).Children(func() {
+				kit.Line(func() string { return vFn().Name }, kit.Heading).ContentTransition(kit.ValueMotion)
+				instanceStatus(vFn, data)
+			})
+			ui.Row().Style(s.NoShrink(true), s.Gap(8), s.Align(s.Center)).Children(func() {
+				ui.Show(func() bool { return !kit.Compact() }, func() {
+					kit.IconButton(kit.Folder, false, func() {
+						actions.Open(instanceRoot(ui.Untrack(vFn), ui.Untrack(data)))
+					}).Label(locales.OpenFolder()).Tooltip(locales.OpenFolder())
+					kit.IconButton(kit.Sliders, false, func() {
+						actions.Settings(ui.Untrack(vFn).Key())
+					}).Label(locales.InstanceSettings()).Tooltip(locales.InstanceSettings())
+				})
+				p.instanceIconMenu(vFn, data, actions)
+				instanceLaunchButton(vFn, data, actions)
 			})
 		})
-		p.contentTabs(c, data, actions)
+		p.contentTabs(data, actions)
 	})
 }
 
@@ -47,67 +66,109 @@ func instanceActivity(v minecraft.Instance, data InstancesData) InstanceActivity
 	return data.Activity(v.Key())
 }
 
-func instanceStatus(c *ui.Context, v minecraft.Instance, data InstancesData) {
-	activity := instanceActivity(v, data)
-	if !activity.Active && !activity.Running && !activity.Finishing && !activity.Canceling {
-		return
-	}
-	text, color, spinner, dot := "", kit.Muted, false, false
-	switch {
-	case activity.Canceling:
-		text, spinner = locales.Stopping(), true
-	case activity.Finishing:
-		text, spinner = locales.RunningPostExitCommands(), true
-	case activity.Running:
-		text, color, dot = locales.Running3(), kit.Green, true
-	case activity.Active:
-		text, spinner = activity.Status, true
-		if text == "" {
-			text = locales.Launching()
+func instanceStatus(vFn func() minecraft.Instance, data func() InstancesData) {
+	statusKind := func() int {
+		a := instanceActivity(vFn(), data())
+		switch {
+		case a.Canceling, a.Finishing:
+			return 1
+		case a.Running:
+			return 2
+		case a.Active:
+			return 1
+		default:
+			return 0
 		}
 	}
-	ui.Row(c).FillWidth().MinWidth(0).Height(kit.LinePx(kit.Caption)).Gap(6).AlignItems(ui.Center).Children(func() {
-		if spinner {
-			c.Key("status-spinner")
-			ui.Spinner(c).Size(12, 12).TextColor(kit.Accent)
-		} else if dot {
-			kit.StatusDot(c, color)
-		}
-		kit.Line(c, text, kit.Caption).Shrink(1).ContentTransition(kit.ValueMotion)
+	ui.Show(func() bool { return statusKind() != 0 }, func() {
+		ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Height(kit.LinePx(kit.Caption)), s.Gap(6), s.Align(s.Center)).Children(func() {
+			ui.DynamicOn(statusKind, func(kind int) {
+				switch kind {
+				case 1:
+					ui.Spinner().Key("status-spinner").Style(s.Width(12), s.Height(12), s.TextColor(kit.Accent))
+				case 2:
+					kit.StatusDot(kit.Green)
+				}
+			})
+			kit.Line(func() string {
+				a := instanceActivity(vFn(), data())
+				switch {
+				case a.Canceling:
+					return locales.Stopping()
+				case a.Finishing:
+					return locales.RunningPostExitCommands()
+				case a.Running:
+					return locales.Running3()
+				case a.Active:
+					if a.Status != "" {
+						return a.Status
+					}
+					return locales.Launching()
+				default:
+					return ""
+				}
+			}, kit.Caption).Style(s.Shrink(1)).ContentTransition(kit.ValueMotion)
+		})
 	})
 }
 
-func instanceLaunchButton(c *ui.Context, v minecraft.Instance, data InstancesData, actions InstancesActions) ui.Element {
-	key := v.Key()
-	launch := func() {
-		if actions.Launch != nil {
-			actions.Launch(key)
+func instanceLaunchButton(vFn func() minecraft.Instance, data func() InstancesData, actions InstancesActions) {
+	type buttonKey struct {
+		state   int
+		compact bool
+	}
+	ui.DynamicOn(func() buttonKey {
+		a := instanceActivity(vFn(), data())
+		st := 0
+		switch {
+		case a.Canceling:
+			st = 1
+		case a.Finishing:
+			st = 2
+		case a.Running:
+			st = 3
+		case a.Active:
+			st = 4
 		}
-	}
-	stop := func() {
-		if actions.Stop != nil {
-			actions.Stop(key)
+		return buttonKey{state: st, compact: kit.Compact()}
+	}, func(bk buttonKey) {
+		launch := func() {
+			if actions.Launch != nil {
+				actions.Launch(ui.Untrack(vFn).Key())
+			}
 		}
-	}
-	busy := data.InstanceBusy
-	if data.InUse != nil {
-		busy = data.InUse(key)
-	}
-	activity := instanceActivity(v, data)
-	label, icon, face, click, disabled := locales.LaunchGame(), kit.Play, kit.LaunchPrimary, launch, data.Busy || busy || !v.CanLaunch()
-	switch {
-	case activity.Canceling:
-		label, icon, face, click, disabled = locales.StopGame(), kit.Stop, kit.LaunchDanger, stop, true
-	case activity.Finishing:
-		label, icon, face, click, disabled = locales.CancelCommand(), kit.Close, kit.LaunchSecondary, stop, false
-	case activity.Running:
-		label, icon, face, click, disabled = locales.StopGame(), kit.Stop, kit.LaunchDanger, stop, false
-	case activity.Active:
-		label, icon, face, click, disabled = locales.CancelLaunch(), kit.Close, kit.LaunchSecondary, stop, false
-	}
-	button := kit.LaunchButton(c, face, icon, label, click).Disabled(disabled)
-	if kit.Compact(c) {
-		button.Width(kit.W(128))
-	}
-	return button
+		stop := func() {
+			if actions.Stop != nil {
+				actions.Stop(ui.Untrack(vFn).Key())
+			}
+		}
+		label, icon, face, click := locales.LaunchGame(), kit.Play, kit.LaunchPrimary, launch
+		switch bk.state {
+		case 1:
+			label, icon, face, click = locales.StopGame(), kit.Stop, kit.LaunchDanger, stop
+		case 2:
+			label, icon, face, click = locales.CancelCommand(), kit.Close, kit.LaunchSecondary, stop
+		case 3:
+			label, icon, face, click = locales.StopGame(), kit.Stop, kit.LaunchDanger, stop
+		case 4:
+			label, icon, face, click = locales.CancelLaunch(), kit.Close, kit.LaunchSecondary, stop
+		}
+		button := kit.LaunchButton(face, icon, label, click).Disabled(func() bool {
+			if bk.state == 1 {
+				return true
+			}
+			if bk.state != 0 {
+				return false
+			}
+			v, d := vFn(), data()
+			busy := d.InstanceBusy
+			if d.InUse != nil {
+				busy = d.InUse(v.Key())
+			}
+			return d.Busy || busy || !v.CanLaunch()
+		})
+		if bk.compact {
+			button.Style(s.Width(kit.W(128)))
+		}
+	})
 }

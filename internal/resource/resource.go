@@ -171,7 +171,7 @@ func versionMatches(requirement, actual string) bool {
 	if requirement == "" || requirement == "*" {
 		return true
 	}
-	for _, alternative := range strings.Split(requirement, "||") {
+	for alternative := range strings.SplitSeq(requirement, "||") {
 		if versionMatchesRange(strings.TrimSpace(alternative), actual) {
 			return true
 		}
@@ -180,8 +180,8 @@ func versionMatches(requirement, actual string) bool {
 }
 
 func versionMatchesRange(requirement, actual string) bool {
-	if strings.HasSuffix(requirement, ".*") {
-		return strings.HasPrefix(actual, strings.TrimSuffix(requirement, ".*"))
+	if before, ok := strings.CutSuffix(requirement, ".*"); ok {
+		return strings.HasPrefix(actual, before)
 	}
 	if len(requirement) > 1 && (requirement[0] == '[' || requirement[0] == '(') && (requirement[len(requirement)-1] == ']' || requirement[len(requirement)-1] == ')') {
 		bounds := strings.Split(requirement[1:len(requirement)-1], ",")
@@ -205,8 +205,8 @@ func versionMatchesRange(requirement, actual string) bool {
 		}
 	}
 	for _, operator := range []string{">=", "<=", ">", "<"} {
-		if strings.HasPrefix(requirement, operator) {
-			bound := strings.TrimSpace(strings.TrimPrefix(requirement, operator))
+		if after, ok := strings.CutPrefix(requirement, operator); ok {
+			bound := strings.TrimSpace(after)
 			comparison, ok := compareVersions(actual, bound)
 			if !ok {
 				return false

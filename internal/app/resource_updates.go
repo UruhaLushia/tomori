@@ -20,6 +20,8 @@ func (a *app) openResourceUpdates() {
 	if !r.data.UpdateSource.Valid() {
 		r.data.UpdateSource = resourcecatalog.CurseForge
 	}
+	a.bump(a.dialogsRev)
+	a.bump(a.instancesRev)
 	a.checkResourceUpdates()
 }
 
@@ -36,6 +38,8 @@ func (a *app) closeResourceUpdates() {
 	r.data.UpdateCheck, r.data.UpdateDetail = nil, nil
 	r.data.UpdateDetails = resourcecatalog.VersionDetails{}
 	r.data.UpdateError = ""
+	a.bump(a.dialogsRev)
+	a.bump(a.instancesRev)
 }
 
 func (a *app) checkResourceUpdates() {
@@ -49,6 +53,8 @@ func (a *app) checkResourceUpdates() {
 	r.data.Loading, r.data.UpdatesLoading = false, true
 	r.data.UpdateCheck, r.data.UpdateDetail, r.data.UpdateError = nil, nil, ""
 	r.data.UpdateDetails = resourcecatalog.VersionDetails{}
+	a.bump(a.dialogsRev)
+	a.bump(a.instancesRev)
 	instance, kind, source := r.instance, r.data.Kind, r.data.UpdateSource
 	world := r.data.World
 	instance.GameVersion = r.data.GameVersion
@@ -71,9 +77,13 @@ func (a *app) checkResourceUpdates() {
 			r.data.UpdatesLoading = false
 			if err != nil {
 				r.data.UpdateError = err.Error()
+				a.bump(a.dialogsRev)
+				a.bump(a.instancesRev)
 				return
 			}
 			r.data.UpdateCheck = &result
+			a.bump(a.dialogsRev)
+			a.bump(a.instancesRev)
 		})
 	})
 }
@@ -88,6 +98,8 @@ func (a *app) backResourceUpdates() {
 	r.data.UpdateDetail, r.data.UpdateError = nil, ""
 	r.data.UpdateDetails = resourcecatalog.VersionDetails{}
 	r.data.UpdatesLoading, r.data.Loading = false, false
+	a.bump(a.dialogsRev)
+	a.bump(a.instancesRev)
 }
 
 func (a *app) resourceUpdateDetails(item resourcecatalog.ResourceUpdate) {
@@ -102,6 +114,8 @@ func (a *app) resourceUpdateDetails(item resourcecatalog.ResourceUpdate) {
 	r.data.Loading, r.data.UpdatesLoading = false, true
 	r.data.UpdateDetail, r.data.UpdateError = &item, ""
 	r.data.UpdateDetails = resourcecatalog.VersionDetails{}
+	a.bump(a.dialogsRev)
+	a.bump(a.instancesRev)
 	service := a.newService()
 	a.workers.Go(func() {
 		defer cancel()
@@ -115,9 +129,13 @@ func (a *app) resourceUpdateDetails(item resourcecatalog.ResourceUpdate) {
 			r.data.UpdatesLoading = false
 			if err != nil {
 				r.data.UpdateError = err.Error()
+				a.bump(a.dialogsRev)
+				a.bump(a.instancesRev)
 				return
 			}
 			r.data.UpdateDetails = result
+			a.bump(a.dialogsRev)
+			a.bump(a.instancesRev)
 		})
 	})
 }
@@ -149,6 +167,8 @@ func (a *app) updateResources(items []resourcecatalog.ResourceUpdate) {
 	r.request++
 	r.data.UpdateError = ""
 	a.closeMissingResources()
+	a.bump(a.dialogsRev)
+	a.bump(a.instancesRev)
 	progress := a.progressHandler(token)
 	a.workers.Go(func() {
 		defer service.Close()
@@ -176,11 +196,15 @@ func (a *app) updateResources(items []resourcecatalog.ResourceUpdate) {
 					if missing, ok := errors.AsType[*resourcecatalog.MissingFilesError](err); ok {
 						a.showMissingResources(missing.Files, nil, items)
 					}
+					a.bump(a.dialogsRev)
+					a.bump(a.instancesRev)
 				}
 				return
 			}
 			a.closeResourceUpdates()
 			r.data.Status = fmt.Sprintf(locales.UpdatedFiles(), count)
+			a.bump(a.dialogsRev)
+			a.bump(a.instancesRev)
 			if r.data.Open && !r.data.Online {
 				a.refreshResources()
 			}

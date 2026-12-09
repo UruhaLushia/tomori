@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/UruhaLushia/tomori/internal/config"
@@ -15,6 +16,7 @@ import (
 )
 
 type GeneralData struct {
+	Rev             *ui.Signal[uint64]
 	Language        *string
 	Directories     config.Directories
 	DirectoryCounts map[string]int
@@ -42,24 +44,71 @@ var logLimitOptions = []kit.SelectOption[int]{
 	{Value: 1024, Label: "1024 MiB"}, {Value: 2048, Label: "2048 MiB"}, {Value: 4096, Label: "4096 MiB"},
 }
 
-func General(c *ui.Context, data GeneralData, actions GeneralActions) {
-	ui.Column(c).FillWidth().Shrink(0).Gap(kit.S24).Children(func() {
-		if data.Language != nil {
-			kit.Group(c, locales.GeneralSettings(), func() {
-				kit.SettingRow(c, locales.Language(), "", func() {
-					options := []kit.SelectOption[string]{{Value: "", Label: locales.System()}, {Value: "zh-Hans", Label: "简体中文"}, {Value: "en", Label: "English"}}
-					label := locales.System()
-					for _, option := range options {
-						if option.Value == *data.Language {
-							label = option.Label
+func General(data func() GeneralData, actions GeneralActions) {
+	ui.Column().Style(s.Width(s.Fill), s.NoShrink(true), s.Gap(kit.S24)).Children(func() {
+		ui.Show(func() bool { return data().Language != nil }, func() {
+			lang, commitLang := bindReader(func() string {
+				d := data()
+				readRev(d.Rev)
+				if d.Language == nil {
+					return ""
+				}
+				return *d.Language
+			}, func(v string) {
+				if ptr := data().Language; ptr != nil {
+					*ptr = v
+				}
+			}, actions.LanguageChanged)
+
+			options := []kit.SelectOption[string]{
+				{Value: "", Label: locales.System()},
+				{Value: "zh-Hans", Label: "简体中文"},
+				{Value: "en", Label: "English"},
+			}
+			kit.Group(locales.GeneralSettings(), func() {
+				kit.SettingRow(locales.Language(), "", func() {
+					label := func() string {
+						cur := lang.Get()
+						for _, option := range options {
+							if option.Value == cur {
+								return option.Label
+							}
 						}
+						return locales.System()
 					}
-					kit.Select(c, data.Language, label, options, 150, 180, actions.LanguageChanged)
+					kit.Select(lang, label, options, 150, 180, commitLang)
 				})
 			})
-		}
-		if data.Launcher != nil {
-			kit.Group(c, locales.Launcher(), func() {
+		})
+
+		ui.Show(func() bool { return data().Launcher != nil }, func() {
+			vis, commitVis := bindReader(func() config.LauncherVisibility {
+				d := data()
+				readRev(d.Rev)
+				if d.Launcher == nil {
+					return config.LauncherKeepVisible
+				}
+				return d.Launcher.Visibility
+			}, func(v config.LauncherVisibility) {
+				if l := data().Launcher; l != nil {
+					l.Visibility = v
+				}
+			}, actions.LauncherChanged)
+
+			closeMode, commitClose := bindReader(func() config.LauncherClose {
+				d := data()
+				readRev(d.Rev)
+				if d.Launcher == nil {
+					return config.LauncherStopGames
+				}
+				return d.Launcher.Close
+			}, func(v config.LauncherClose) {
+				if l := data().Launcher; l != nil {
+					l.Close = v
+				}
+			}, actions.LauncherChanged)
+
+			kit.Group(locales.Launcher(), func() {
 				width := float32(160)
 				if strings.HasPrefix(strings.ToLower(i18n.Locale()), "en") {
 					width = 192
@@ -69,64 +118,103 @@ func General(c *ui.Context, data GeneralData, actions GeneralActions) {
 					{Value: config.LauncherMinimize, Label: locales.Minimize()},
 					{Value: config.LauncherHide, Label: locales.Hide()},
 				}
-				label := visibility[0].Label
-				for _, option := range visibility {
-					if option.Value == data.Launcher.Visibility {
-						label = option.Label
+				visLabel := func() string {
+					cur := vis.Get()
+					for _, option := range visibility {
+						if option.Value == cur {
+							return option.Label
+						}
 					}
+					return visibility[0].Label
 				}
-				hint := ""
-				if data.Launcher.Visibility == config.LauncherHide {
-					hint = locales.RestoreFromTheSystemTrayOrByReopeningTomori()
+				hint := func() string {
+					if vis.Get() == config.LauncherHide {
+						return locales.RestoreFromTheSystemTrayOrByReopeningTomori()
+					}
+					return ""
 				}
-				kit.SettingRow(c, locales.AfterGameStarts(), hint, func() {
-					kit.Select(c, &data.Launcher.Visibility, label, visibility, width, 180, actions.LauncherChanged).Label(locales.LauncherVisibility())
+				kit.SettingRow(locales.AfterGameStarts(), hint, func() {
+					kit.Select(vis, visLabel, visibility, width, 180, commitVis).Label(locales.LauncherVisibility())
 				})
-				kit.Divider(c)
-				close := []kit.SelectOption[config.LauncherClose]{
+				kit.Divider()
+				closeOpts := []kit.SelectOption[config.LauncherClose]{
 					{Value: config.LauncherStopGames, Label: locales.StopGamesAndQuit()},
 					{Value: config.LauncherWaitForGames, Label: locales.QuitAfterGamesExit()},
 				}
-				label = close[0].Label
-				if data.Launcher.Close == config.LauncherWaitForGames {
-					label = close[1].Label
+				closeLabel := func() string {
+					if closeMode.Get() == config.LauncherWaitForGames {
+						return closeOpts[1].Label
+					}
+					return closeOpts[0].Label
 				}
-				kit.SettingRow(c, locales.WhenClosingTomori(), "", func() {
-					kit.Select(c, &data.Launcher.Close, label, close, width, 220, actions.LauncherChanged).Label(locales.LauncherExitBehavior())
+				kit.SettingRow(locales.WhenClosingTomori(), "", func() {
+					kit.Select(closeMode, closeLabel, closeOpts, width, 220, commitClose).Label(locales.LauncherExitBehavior())
 				})
 			})
-		}
-		directorySettings(c, data.Directories, data.DirectoryCounts, data.DirectoryLocked, actions.Directories)
-		if data.Logging != nil {
-			kit.Group(c, locales.Logs(), func() {
-				kit.SettingRow(c, locales.StorageLimit(), "", func() {
-					kit.Select(c, &data.Logging.MaxMiB, strconv.Itoa(data.Logging.MaxMiB)+" MiB", logLimitOptions, 128, 144, actions.LogLimitChanged).Label(locales.LogStorageLimit())
+		})
+
+		directorySettings(
+			func() config.Directories { return data().Directories },
+			func() map[string]int { return data().DirectoryCounts },
+			func() bool { return data().DirectoryLocked },
+			actions.Directories,
+		)
+
+		ui.Show(func() bool { return data().Logging != nil }, func() {
+			maxMiB, commitMaxMiB := bindReader(func() int {
+				d := data()
+				readRev(d.Rev)
+				if d.Logging == nil {
+					return 256
+				}
+				return d.Logging.MaxMiB
+			}, func(v int) {
+				if l := data().Logging; l != nil {
+					l.MaxMiB = v
+				}
+			}, actions.LogLimitChanged)
+
+			kit.Group(locales.Logs(), func() {
+				kit.SettingRow(locales.StorageLimit(), "", func() {
+					kit.Select(maxMiB, func() string { return strconv.Itoa(maxMiB.Get()) + " MiB" }, logLimitOptions, 128, 144, commitMaxMiB).Label(locales.LogStorageLimit())
 				})
-				if data.LogError != "" {
-					kit.ErrorText(c, data.LogError)
-				}
+				ui.Show(func() bool { return data().LogError != "" }, func() {
+					kit.ErrorText(func() string { return data().LogError })
+				})
 			})
-		}
-		kit.Group(c, locales.SettingsStorage(), func() {
-			if data.StorageError != "" {
-				kit.ErrorText(c, data.StorageError)
-			}
-			kit.SettingRow(c, locales.StorageFormat(), "", func() {
-				kit.Label(c, data.Storage.String(), kit.Body).TextColor(kit.Muted)
-				label, target := locales.SwitchToJson(), config.JSON
-				if data.Storage == config.JSON {
-					label, target = locales.SwitchToSqLite(), config.SQLite
-				}
-				if data.StorageChanging {
-					label = locales.Migrating()
-				}
-				kit.Button(c, label, func() { actions.Migrate(target) }).Disabled(data.StorageChanging)
+		})
+
+		kit.Group(locales.SettingsStorage(), func() {
+			ui.Show(func() bool { return data().StorageError != "" }, func() {
+				kit.ErrorText(func() string { return data().StorageError })
 			})
-			kit.Divider(c)
-			kit.FormValueRow(c, locales.SettingsFile(), data.ConfigPath, func() {
-				kit.Ghost(c, locales.OpenFolder(), func() {
-					_ = mygo.Shell.OpenPath(filepath.Dir(data.ConfigPath))
-				}).Height(kit.TabH())
+			kit.SettingRow(locales.StorageFormat(), "", func() {
+				kit.Label(func() string { return data().Storage.String() }, kit.Body).Style(s.TextColor(kit.Muted))
+				btnLabel := func() string {
+					d := data()
+					if d.StorageChanging {
+						return locales.Migrating()
+					}
+					if d.Storage == config.JSON {
+						return locales.SwitchToSqLite()
+					}
+					return locales.SwitchToJson()
+				}
+				kit.Button(btnLabel, func() {
+					target := config.JSON
+					if data().Storage == config.JSON {
+						target = config.SQLite
+					}
+					actions.Migrate(target)
+				}).Disabled(func() bool { return data().StorageChanging })
+			})
+			kit.Divider()
+			ui.DynamicOn(func() string { return data().ConfigPath }, func(cfgPath string) {
+				kit.FormValueRow(locales.SettingsFile(), cfgPath, func() {
+					kit.Ghost(locales.OpenFolder(), func() {
+						_ = mygo.Shell.OpenPath(filepath.Dir(cfgPath))
+					}).Style(s.Height(kit.TabH()))
+				})
 			})
 		})
 	})

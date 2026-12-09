@@ -1,25 +1,26 @@
 package page
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/UruhaLushia/tomori/internal/kit"
 	"github.com/UruhaLushia/tomori/locales"
 )
 
-func (p *Instances) installMenu(c *ui.Context, busy bool, newInstall, importPack, browsePacks func()) {
-	c.Key("install-menu")
-	menu := kit.SelectBase(c, &p.installAction)
+func (p *Instances) installMenu(busy func() bool, newInstall, importPack, browsePacks func()) {
+	menu := kit.SelectBase(p.installAction)
 	var trigger ui.Element
-	if p.inline {
-		trigger = kit.SelectTrigger(c, menu.Trigger.Disabled(busy), menu.Open()).Size(32, 32).Padding(0).Center().Label(locales.NewInstance())
-		trigger.Children(func() { ui.Icon(c, kit.Plus).FontSize(16) })
+	if p.inline.Peek() {
+		trigger = kit.SelectTrigger(menu.Trigger.Disabled(busy), menu.Open).Key("install-menu").
+			Style(s.Size(32, 32), s.Padding(0), s.Align(s.Center), s.Justify(s.Center)).Label(locales.NewInstance())
+		trigger.Children(func() { ui.Icon(kit.Plus).Style(s.FontSize(16)) })
 	} else {
-		trigger = kit.PrimaryMenuButton(c, menu.Trigger.Disabled(busy), locales.New2(), menu.Open())
+		trigger = kit.PrimaryMenuButton(menu.Trigger.Disabled(busy), locales.New2(), menu.Open).Key("install-menu")
 	}
 	trigger.OnChange(func() {
-		action := p.installAction
-		p.installAction = ""
+		action := p.installAction.Peek()
+		p.installAction.Set("")
 		switch action {
 		case "new":
 			newInstall()
@@ -32,10 +33,13 @@ func (p *Instances) installMenu(c *ui.Context, busy bool, newInstall, importPack
 		}
 	})
 	menu.Popup(func(panel ui.Element) {
-		kit.PopupPanel(c, panel, 168, menu.Trigger).Role(ui.RoleMenu)
-		for _, option := range []struct{ value, label string }{{"new", locales.NewInstance()}, {"import", locales.ImportModpack()}, {"browse", locales.BrowseOnlineModpacks()}} {
-			c.Key(option.value)
-			kit.MenuItem(c, menu.Item(option.value).Disabled(busy), option.label)
+		kit.PopupPanel(panel, 168, menu.Trigger).Role(ui.RoleMenu)
+		for _, option := range []struct{ value, label string }{
+			{"new", locales.NewInstance()},
+			{"import", locales.ImportModpack()},
+			{"browse", locales.BrowseOnlineModpacks()},
+		} {
+			kit.MenuItem(menu.Item(option.value).Disabled(busy), option.label).Key(option.value)
 		}
 	})
 }

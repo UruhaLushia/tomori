@@ -38,6 +38,7 @@ func (a *app) openPackImport() {
 	a.closePackImport()
 	a.dialogs.pack.data = page.PackImportData{Open: true, Step: 1, Entry: "import", Mode: "local", Directory: config.DefaultGameDirectory(), Directories: a.installDirectories()}
 	a.dialogs.pack.local = nil
+	a.bump(a.dialogsRev)
 }
 
 func (a *app) closePackImport() {
@@ -52,6 +53,7 @@ func (a *app) closePackImport() {
 	p.local = nil
 	p.source, p.archive = minecraft.PackSource{}, modpack.ArchiveIdentity{}
 	p.preview = nil
+	a.bump(a.dialogsRev)
 }
 
 func (a *app) inspectPack(path string) {
@@ -84,6 +86,7 @@ func (a *app) inspectPackInput(path string, remote *packcatalog.Version, mode, l
 	p.data = page.PackImportData{Open: true, Step: 2, Entry: entry, Loading: true, Path: path, Mode: mode, URL: link, Directory: directory, Directories: a.installDirectories()}
 	p.data.IconURL = project.IconURL
 	p.data.Icon = a.packBrowser.data.Icons[project.ID]
+	a.bump(a.dialogsRev)
 	a.workers.Go(func() {
 		defer cancel()
 		defer service.Close()
@@ -128,6 +131,7 @@ func (a *app) inspectPackInput(path string, remote *packcatalog.Version, mode, l
 				if !errors.Is(err, context.Canceled) {
 					p.data.Error = err.Error()
 				}
+				a.bump(a.dialogsRev)
 				return
 			}
 			p.data.Path = path
@@ -144,6 +148,7 @@ func (a *app) inspectPackInput(path string, remote *packcatalog.Version, mode, l
 					p.data.Icon = ui.NewBitmap(icon)
 				}
 			}
+			a.bump(a.dialogsRev)
 		})
 	})
 }
@@ -177,6 +182,7 @@ func (a *app) dropFiles(paths []string) {
 			a.inspectPack(paths[0])
 		} else {
 			a.dialogs.pack.data.Error = locales.DropOneZipOrMrpackFile()
+			a.bump(a.dialogsRev)
 		}
 		return
 	}
@@ -184,7 +190,7 @@ func (a *app) dropFiles(paths []string) {
 		a.supplementResourcePaths(paths)
 		return
 	}
-	if a.resources.data.Open && !a.resources.data.Online && (!a.resources.data.Embedded || a.page == pageInstances && a.pages.instances.ResourceKind() == a.resources.data.Kind) {
+	if a.resources.data.Open && !a.resources.data.Online && (!a.resources.data.Embedded || a.page.Peek() == pageInstances && a.pages.instances.ResourceKind() == a.resources.data.Kind) {
 		a.importResourcePaths(paths)
 	} else {
 		a.startResourceImport(paths)
@@ -199,6 +205,7 @@ func (a *app) supplementPack(paths []string) {
 		}
 	}
 	p.data.LocalCount = len(p.local)
+	a.bump(a.dialogsRev)
 }
 
 func (a *app) importPack() {
@@ -225,6 +232,7 @@ func (a *app) importPack() {
 		a.operations[token].sourceID = request.Preview.Version.OperationKey()
 	}
 	p.data.Busy, p.data.Open, p.data.Error, p.data.Missing = true, false, "", nil
+	a.bump(a.dialogsRev)
 	dialogRequest, selected := p.request, a.currentVersion()
 	progress := a.progressHandler(token)
 	a.logf(locales.ImportingModpack(), request.Name)
@@ -246,6 +254,7 @@ func (a *app) importPack() {
 						p.data.Missing = missing.Files
 					}
 				}
+				a.bump(a.dialogsRev)
 				return
 			}
 			if a.currentVersion() == selected {
@@ -256,16 +265,21 @@ func (a *app) importPack() {
 			a.operations[token].resultKey = instance.Key()
 			a.pages.instances.Reveal(instance.Key())
 			a.logf(locales.Imported(), request.Name)
+			a.bump(a.dialogsRev)
+			a.bump(a.instancesRev)
 		})
 		a.finishOperation(token, err)
 	})
 }
 
-func (a *app) packImportView(c *ui.Context) {
-	a.assessPackSpace()
-	a.dialogs.pack.data.Space = a.packSpace.data
-	a.dialogs.pack.data.Busy = a.tasksFull() || a.pathBusy
-	page.PackImport(c, &a.dialogs.pack.data, page.PackImportActions{
+func (a *app) packImportView() {
+	page.PackImport(func() *page.PackImportData {
+		a.dialogsRev.Get()
+		a.assessPackSpace()
+		a.dialogs.pack.data.Space = a.packSpace.data
+		a.dialogs.pack.data.Busy = a.tasksFull() || a.pathBusy
+		return &a.dialogs.pack.data
+	}, page.PackImportActions{
 		Close: a.closePackImport, Browse: a.browsePack, Import: a.importPack,
 		Drop:         a.dropFiles,
 		ChangeSource: a.changePackSource, Online: a.openPackBrowser,
@@ -276,9 +290,16 @@ func (a *app) packImportView(c *ui.Context) {
 			}
 		},
 	})
-	if !a.packBrowser.data.FullPage {
-		a.pages.packBrowser.View(c, &a.packBrowser.data, a.packBrowserActions(false))
-	}
+	ui.Show(func() bool {
+		a.dialogsRev.Get()
+		return !a.packBrowser.data.FullPage
+	}, func() {
+		a.pages.packBrowser.View(func() *page.PackBrowserData {
+			a.dialogsRev.Get()
+			a.packBrowser.data.InstallStatus = a.installStatus
+			return &a.packBrowser.data
+		}, a.packBrowserActions(false))
+	})
 }
 
 func (a *app) changePackSource(mode string) {
@@ -296,6 +317,7 @@ func (a *app) changePackSource(mode string) {
 		mode = "local"
 	}
 	p.data = page.PackImportData{Open: true, Step: 1, Entry: "import", Mode: mode, Directory: directory, Directories: a.installDirectories()}
+	a.bump(a.dialogsRev)
 }
 
 func isPackFile(path string) bool {

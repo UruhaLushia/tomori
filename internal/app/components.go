@@ -3,8 +3,6 @@ package app
 import (
 	"context"
 
-	"github.com/egoist/mygo/ui"
-
 	"github.com/UruhaLushia/tomori/internal/app/page"
 	"github.com/UruhaLushia/tomori/internal/minecraft"
 	"github.com/UruhaLushia/tomori/internal/modpack"
@@ -30,9 +28,10 @@ func (a *app) openComponents(key string) {
 	if !ok {
 		return
 	}
-	a.pages.components = page.Components{}
+	a.pages.components.Reset()
 	a.components.data = page.ComponentsData{Open: true, Key: key, Name: instance.Name}
 	a.pathBusy = true
+	a.bump(a.dialogsRev)
 	a.inspectComponents()
 }
 
@@ -53,6 +52,7 @@ func (a *app) inspectComponents() {
 	ctx, cancel := context.WithCancel(a.ctx)
 	s.cancel = cancel
 	s.data.Loading, s.data.Error = true, ""
+	a.bump(a.dialogsRev)
 	a.workers.Go(func() {
 		defer cancel()
 		components, err := minecraft.InspectComponents(ctx, instance)
@@ -64,9 +64,11 @@ func (a *app) inspectComponents() {
 			d.Loading = false
 			if err != nil {
 				d.Error = err.Error()
+				a.bump(a.dialogsRev)
 				return
 			}
 			d.Current, d.Game = components, components.Game
+			a.bump(a.dialogsRev)
 		})
 	})
 }
@@ -88,8 +90,9 @@ func (a *app) closeComponents() {
 	s.catalog.data = page.LoaderCatalogData{}
 	s.request++
 	s.data = page.ComponentsData{}
-	a.pages.components = page.Components{}
+	a.pages.components.Reset()
 	a.pathBusy = a.pathDialogsOpen()
+	a.bump(a.dialogsRev)
 }
 
 func (a *app) applyComponents(game string, kind modpack.Loader) {
@@ -109,6 +112,7 @@ func (a *app) applyComponents(game string, kind modpack.Loader) {
 	}
 	d.Saving, d.Error = true, ""
 	s.operation = token
+	a.bump(a.dialogsRev)
 	progress := a.progressHandler(token)
 	a.workers.Go(func() {
 		defer service.Close()
@@ -121,11 +125,14 @@ func (a *app) applyComponents(game string, kind modpack.Loader) {
 				a.components.data.Saving = false
 				if err != nil {
 					a.components.data.Error = err.Error()
+					a.bump(a.dialogsRev)
 				} else {
 					a.closeComponents()
 				}
 			}
 			if err == nil {
+				a.bump(a.instancesRev)
+				a.bump(a.homeRev)
 				a.scanInstalled()
 			}
 		})
@@ -133,10 +140,14 @@ func (a *app) applyComponents(game string, kind modpack.Loader) {
 	})
 }
 
-func (a *app) componentsView(c *ui.Context) {
-	a.components.data.Versions = a.versions
-	a.components.data.Loaders = a.components.catalog.data
-	a.pages.components.View(c, &a.components.data, page.ComponentsActions{
+func (a *app) componentsView() {
+	a.pages.components.View(func() *page.ComponentsData {
+		a.dialogsRev.Get()
+		a.instancesRev.Get()
+		a.components.data.Versions = a.versions
+		a.components.data.Loaders = a.components.catalog.data
+		return &a.components.data
+	}, page.ComponentsActions{
 		Close: a.closeComponents, Retry: a.inspectComponents,
 		Manifest: a.loadManifest,
 		Loaders:  func(game, kind string) { a.loadLoaderCatalog(&a.components.catalog, game, kind) },

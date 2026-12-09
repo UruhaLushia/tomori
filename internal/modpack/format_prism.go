@@ -38,8 +38,8 @@ func (a *Archive) readPrism(ctx context.Context, name string) error {
 	}
 	patchEntries := make(map[string][]byte)
 	for entry := range a.entries {
-		if strings.HasPrefix(entry, a.prefix+"libraries/") {
-			relative := strings.TrimPrefix(entry, a.prefix+"libraries/")
+		if after, ok := strings.CutPrefix(entry, a.prefix+"libraries/"); ok {
+			relative := after
 			if relative != "" && !a.entries[entry].FileInfo().IsDir() {
 				if a.PrismLibraries == nil {
 					a.PrismLibraries = make(map[string]*zip.File)

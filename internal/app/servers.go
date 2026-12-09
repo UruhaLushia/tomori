@@ -37,6 +37,7 @@ func (a *app) releaseServers() {
 	}
 	s.request++
 	s.data, s.ctx, s.cancel, s.pending = page.ServersData{}, nil, nil, 0
+	a.bump(a.instancesRev)
 }
 
 func (a *app) inspectServers(instance minecraft.Instance, refresh bool) {
@@ -56,6 +57,7 @@ func (a *app) inspectServers(instance minecraft.Instance, refresh bool) {
 	ctx, cancel := context.WithCancel(a.ctx)
 	s.ctx, s.cancel, s.pending = ctx, cancel, 0
 	s.data = page.ServersData{Key: instance.Key(), Root: root, Loading: true, Protocol: -1, Status: make(map[int]page.ServerResult)}
+	a.bump(a.instancesRev)
 	service := a.newService()
 	a.workers.Go(func() {
 		defer service.Close()
@@ -75,9 +77,11 @@ func (a *app) inspectServers(instance minecraft.Instance, refresh bool) {
 			s.data.Loading = false
 			if err != nil {
 				s.data.Error = err.Error()
+				a.bump(a.instancesRev)
 				return
 			}
 			s.data.List, s.data.Protocol, s.data.Ready = list, protocol, true
+			a.bump(a.instancesRev)
 		})
 	})
 }
@@ -107,6 +111,7 @@ func (a *app) queryServer(index int) {
 	}
 	s.data.Status[index] = page.ServerResult{Loading: true}
 	s.pending++
+	a.bump(a.instancesRev)
 	ctx, token, lane, address, protocol := s.ctx, s.request, s.lane, s.data.List.Entries[index].Address, s.data.Protocol
 	a.workers.Go(func() {
 		select {
@@ -148,6 +153,7 @@ func (a *app) queryServer(index int) {
 				result.Error = err.Error()
 			}
 			s.data.Status[index] = result
+			a.bump(a.instancesRev)
 		})
 	})
 }
@@ -183,6 +189,7 @@ func (a *app) loadServerMemberAvatars(index int, token uint64, members []servers
 				}
 				result.MemberIcons[member.UUID] = bitmap
 				s.data.Status[index] = result
+				a.bump(a.instancesRev)
 			})
 		})
 	}
@@ -211,6 +218,8 @@ func (a *app) openServerEdit(index int, remove bool) {
 	s.editIndex, s.editRevision = index, s.data.List.Revision
 	s.data.Edit = d
 	a.pathBusy = true
+	a.bump(a.dialogsRev)
+	a.bump(a.instancesRev)
 }
 
 func (a *app) closeServerEdit() {
@@ -220,6 +229,8 @@ func (a *app) closeServerEdit() {
 	}
 	s.data.Edit, s.operation = page.ServerEditData{}, 0
 	a.pathBusy = a.pathDialogsOpen()
+	a.bump(a.dialogsRev)
+	a.bump(a.instancesRev)
 }
 
 func (a *app) saveServer() {
@@ -230,12 +241,14 @@ func (a *app) saveServer() {
 	instance, ok := a.serverInstance()
 	if !ok {
 		s.data.Edit.Error = locales.InstanceDirectoryChangedRefreshAndTryAgain()
+		a.bump(a.dialogsRev)
 		return
 	}
 	d, index, revision, token := s.data.Edit, s.editIndex, s.editRevision, s.request
 	if !d.Remove {
 		if _, err := serverstatus.ParseAddress(d.Address); err != nil {
 			s.data.Edit.Error = err.Error()
+			a.bump(a.dialogsRev)
 			return
 		}
 	}
@@ -248,6 +261,8 @@ func (a *app) saveServer() {
 		return
 	}
 	s.data.Edit.Busy, s.data.Edit.Error, s.operation = true, "", operation
+	a.bump(a.dialogsRev)
+	a.bump(a.instancesRev)
 	next := instancecontent.Server{Name: d.Name, Address: d.Address, Textures: d.Textures}
 	a.workers.Go(func() {
 		defer service.Close()
@@ -260,6 +275,8 @@ func (a *app) saveServer() {
 			s.data.Edit.Busy = false
 			if err != nil {
 				s.data.Edit.Error = err.Error()
+				a.bump(a.dialogsRev)
+				a.bump(a.instancesRev)
 				return
 			}
 			a.closeServerEdit()
@@ -269,8 +286,11 @@ func (a *app) saveServer() {
 	})
 }
 
-func (a *app) serverEditView(c *ui.Context) {
-	page.ServerEdit(c, &a.servers.data.Edit, a.saveServer, a.closeServerEdit)
+func (a *app) serverEditView() {
+	page.ServerEdit(func() *page.ServerEditData {
+		a.dialogsRev.Get()
+		return &a.servers.data.Edit
+	}, a.saveServer, a.closeServerEdit)
 }
 
 func (a *app) serverActions() page.ServersActions {

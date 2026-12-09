@@ -1,6 +1,7 @@
 package kit
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/UruhaLushia/tomori/locales"
@@ -17,11 +18,11 @@ const (
 	WarningTone
 )
 
-func Pill(c *ui.Context, text string, tone Tone) ui.Element {
-	return Badge(c, text, tone)
+func Pill[V ui.StringValue](text V, tone Tone) ui.Element {
+	return Badge(text, tone)
 }
 
-func Badge(c *ui.Context, text string, tone Tone) ui.Element {
+func Badge[V ui.StringValue](text V, tone Tone) ui.Element {
 	bg := InsetColor
 	fg := Muted
 	switch tone {
@@ -36,31 +37,31 @@ func Badge(c *ui.Context, text string, tone Tone) ui.Element {
 	case Dim:
 		bg, fg = InsetColor, Muted
 	}
-	return ui.Box(c).Height(H(20, Caption)).Shrink(0).Padding(0, 6).AlignItems(ui.Center).Radius(RadiusS).Background(bg).Children(func() {
-		Label(c, text, Caption).TextColor(fg).SingleLine().Shrink(0)
+	return ui.Box().Style(scaledHeight(20, Caption), s.NoShrink(true), s.Padding(0, 6), s.Align(s.Center), s.Radius(RadiusS), s.Background(bg)).Children(func() {
+		Label(text, Caption).Style(s.TextColor(fg), s.SingleLine(true), s.NoShrink(true))
 	})
 }
 
-func PlayerAvatar(c *ui.Context, bitmap *ui.Bitmap, initial string, size float32) ui.Element {
+func PlayerAvatar(bitmap *ui.Bitmap, initial string, size float32) ui.Element {
 	if bitmap == nil {
-		return imageIcon(c, nil, nil, size, User, locales.PlayerAvatar())
+		return imageIcon(nil, nil, size, User, locales.PlayerAvatar())
 	}
-	return imageIcon(c, bitmap, nil, size, User, locales.PlayerAvatar())
+	return imageIcon(bitmap, nil, size, User, locales.PlayerAvatar())
 }
 
-func InstanceIcon(c *ui.Context, bitmap *ui.Bitmap, size float32) ui.Element {
-	return imageIcon(c, bitmap, nil, size, Cube, locales.InstanceIcon())
+func InstanceIcon(bitmap *ui.Bitmap, size float32) ui.Element {
+	return imageIcon(bitmap, nil, size, Cube, locales.InstanceIcon())
 }
 
-func ProjectIcon(c *ui.Context, bitmap *ui.Bitmap, size float32, video ...*ui.VideoPlayer) ui.Element {
+func ProjectIcon(bitmap *ui.Bitmap, size float32, video ...*ui.VideoPlayer) ui.Element {
 	var player *ui.VideoPlayer
 	if len(video) > 0 {
 		player = video[0]
 	}
-	return imageIcon(c, bitmap, player, size, Cube, locales.ProjectIcon())
+	return imageIcon(bitmap, player, size, Cube, locales.ProjectIcon())
 }
 
-func imageIcon(c *ui.Context, bitmap *ui.Bitmap, video *ui.VideoPlayer, size float32, icon *ui.SVG, label string) ui.Element {
+func imageIcon(bitmap *ui.Bitmap, video *ui.VideoPlayer, size float32, icon *ui.SVG, label string) ui.Element {
 	radius := RadiusM
 	if size <= 32 {
 		radius = RadiusS
@@ -68,16 +69,16 @@ func imageIcon(c *ui.Context, bitmap *ui.Bitmap, video *ui.VideoPlayer, size flo
 	if size <= 16 {
 		radius = 3
 	}
-	box := ui.Box(c).Size(size, size).Shrink(0).Radius(radius).Clip().Background(InsetColor).Label(label)
+	box := ui.Box().Style(s.Width(size), s.Height(size), s.NoShrink(true), s.Radius(radius), s.Overflow(s.Clip), s.Background(InsetColor)).Label(label)
 	box.Children(func() {
 		if video != nil {
-			ui.Video(c, video).Fill().Fit(ui.Cover)
+			ui.Video(video).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
 		} else if bitmap != nil {
 			w, h := bitmap.Size()
 			if max(w, h) <= 64 {
 				bitmap.Pixelated()
 			}
-			ui.Image(c, bitmap).Fill().Fit(ui.Cover).ContentTransition(ImageMotion)
+			ui.Image(bitmap).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill)).ContentTransition(ImageMotion)
 		} else {
 			fontSize := float32(20)
 			if size <= 32 {
@@ -86,10 +87,10 @@ func imageIcon(c *ui.Context, bitmap *ui.Bitmap, video *ui.VideoPlayer, size flo
 			if size <= 16 {
 				fontSize = 12
 			}
-			ui.Box(c).Fill().Center().Children(func() { ui.Icon(c, icon).FontSize(fontSize).TextColor(Muted) })
+			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() { ui.Icon(icon).Style(s.FontSize(fontSize), s.TextColor(Muted)) })
 		}
 		color := LineSoft
-		ui.Box(c).Absolute().Left(0).Right(0).Top(0).Bottom(0).PassThrough().Draw(func(p *ui.Painter, r ui.Rect) { p.Stroke(r, color, radius, 1) })
+		ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Bottom(0)).PassThrough(true).Draw(func(p *ui.Painter, r ui.Rect) { p.Border(r, color, 1, radius) })
 	})
 	return box
 }

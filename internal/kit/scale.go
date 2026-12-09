@@ -2,14 +2,19 @@ package kit
 
 import (
 	"math"
-	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/UruhaLushia/tomori/internal/config"
 )
 
-var fontScale = float32(1)
+var (
+	ScaleVersion  = ui.NewSignal(0)
+	fontScale     = float32(1)
+	scaleOverride float32
+	scaleReflow   bool
+)
 
 func SetFontScale(percent int) {
 	if percent == 0 {
@@ -18,54 +23,36 @@ func SetFontScale(percent int) {
 	s := float32(max(75, min(config.MaxFontScale, percent))) / 100
 	if fontScale != s {
 		fontScale = s
-		cachedTheme = nil
+		ScaleVersion.Update(func(v int) int { return v + 1 })
+		refreshTheme()
 	}
 }
 
-func WithFontScale(c *ui.Context, percent int, build func()) {
-	previous := fontScale
-	fontScale = float32(max(75, min(config.MaxFontScale, percent))) / 100
-	defer func() { fontScale = previous; cachedTheme = nil }()
+func WithFontScale(percent int, build func()) {
+	if percent == 0 {
+		percent = 100
+	}
+	previous := scaleOverride
+	scaleOverride = float32(max(75, min(config.MaxFontScale, percent))) / 100
+	defer func() { scaleOverride = previous }()
 	build()
 }
 
-var scaleReflow bool
+func activeFontScale() float32 {
+	if scaleOverride > 0 {
+		return scaleOverride
+	}
+	return fontScale
+}
 
 func LayoutAnimation(animation ui.Animation) ui.Animation {
-	if scaleReflow {
-		return ui.Animation{Duration: time.Nanosecond}
-	}
 	return animation
 }
 
-// Suppress positional transitions while font metrics or the viewport settle.
-func BeginFrame(c *ui.Context) func() {
-	// Keep the overlay parent alive for the first popup's entry and final exit.
-	ui.Overlay(c, func() {})
-	type state struct {
-		scale float32
-		w, h  float32
-		until time.Time
-	}
-	w, h := c.Size()
-	s := ui.Local(ui.Box(c).Absolute().Size(0, 0).PassThrough(), "font-layout", func() state { return state{scale: fontScale, w: w, h: h} })
-	if s.scale != fontScale || s.w != w || s.h != h {
-		s.scale = fontScale
-		s.w, s.h = w, h
-		s.until = c.Now().Add(motionUnfold)
-	}
-	scaleReflow = c.Now().Before(s.until)
-	if scaleReflow {
-		// Keep transitions registered so resizing does not create exit copies.
-		c.DisableAnimations()
-		c.After(s.until.Sub(c.Now()))
-	}
-	return func() { scaleReflow = false }
-}
-
-func round(v float32) float32        { return float32(math.Round(float64(v))) }
-func textSize(base float32) float32  { return max(9, base*fontScale) }
-func FontPx(style TextStyle) float32 { return textSize(styleSize(style)) }
+func round(v float32) float32                         { return float32(math.Round(float64(v))) }
+func textSize(base float32) float32                   { return max(9, base*activeFontScale()) }
+func FontPx(style TextStyle) float32                  { return textSize(styleSize(style)) }
+func fontPxAt(style TextStyle, scale float32) float32 { return max(9, styleSize(style)*scale) }
 func baseLine(style TextStyle) float32 {
 	switch style {
 	case Caption, SectionText:
@@ -79,12 +66,24 @@ func baseLine(style TextStyle) float32 {
 func LinePx(style TextStyle) float32 {
 	return round(max(baseLine(style), FontPx(style)*1.2))
 }
+func linePxAt(style TextStyle, scale float32) float32 {
+	return round(max(baseLine(style), fontPxAt(style, scale)*1.2))
+}
 func H(base float32, styles ...TextStyle) float32 {
 	height := base
 	for _, style := range styles {
 		height += max(0, LinePx(style)-baseLine(style))
 	}
 	return round(height)
+}
+func scaledHeight(base float32, styles ...TextStyle) s.Attr {
+	if scaleOverride > 0 {
+		return s.Height(H(base, styles...))
+	}
+	return s.Height(func() s.Length {
+		ScaleVersion.Get()
+		return s.Px(H(base, styles...))
+	})
 }
 func W(base float32) float32 { return base }
 

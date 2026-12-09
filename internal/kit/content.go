@@ -2,42 +2,116 @@ package kit
 
 import (
 	"fmt"
-	"github.com/UruhaLushia/tomori/locales"
-	"github.com/egoist/mygo/ui"
 	"math"
+	"reflect"
 	"time"
+
+	"github.com/UruhaLushia/tomori/locales"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 )
 
-func TaskIndicator(c *ui.Context, fraction float64, active, failure bool, onClick func()) ui.Element {
-	icon, color := Check, Green
-	if active || failure {
-		icon, color = Download, AccentText
+func readAnyBool(v any) bool {
+	switch x := v.(type) {
+	case bool:
+		return x
+	case func() bool:
+		return x()
+	case *ui.Signal[bool]:
+		return x.Get()
+	case *ui.Memo[bool]:
+		return x.Get()
+	case *ui.Async[bool]:
+		return x.Get()
+	default:
+		if v == nil {
+			return false
+		}
+		rv := reflect.ValueOf(v)
+		if rv.Kind() == reflect.Bool {
+			return rv.Bool()
+		}
+		return false
 	}
-	el := PresenceMotion(ui.ButtonBase(c).Size(28, 28).Shrink(0).Radius(RadiusS).Center().OnClick(onClick))
-	if el.Hovered() {
-		el.Background(Hover)
+}
+
+func readBool[B ui.BoolValue](v B) bool {
+	return readAnyBool(v)
+}
+
+func readFloat[F ui.FloatValue](v F) float64 {
+	switch x := any(v).(type) {
+	case float64:
+		return x
+	case float32:
+		return float64(x)
+	case int:
+		return float64(x)
+	case func() float64:
+		return x()
+	case *ui.Signal[float64]:
+		return x.Get()
+	case *ui.Memo[float64]:
+		return x.Get()
+	case *ui.Async[float64]:
+		return x.Get()
+	default:
+		rv := reflect.ValueOf(v)
+		if rv.CanInt() {
+			return float64(rv.Int())
+		}
+		return rv.Float()
 	}
-	el.Children(func() { ui.Icon(c, icon).FontSize(IconPx(16)).TextColor(color) })
-	if active {
-		fraction = max(0, min(1, fraction))
-		el.Draw(func(p *ui.Painter, r ui.Rect) {
-			p.Stroke(ui.Rect{X: r.X + 2, Y: r.Y + 2, W: r.W - 4, H: r.H - 4}, LineSoft, RadiusFull, 2)
-			var path ui.Path
-			for i := 0; i <= 48; i++ {
-				a := -math.Pi/2 + 2*math.Pi*fraction*float64(i)/48
-				x, y := r.X+r.W/2+float32(math.Cos(a))*(r.W/2-2), r.Y+r.H/2+float32(math.Sin(a))*(r.H/2-2)
-				if i == 0 {
-					path.MoveTo(x, y)
-				} else {
-					path.LineTo(x, y)
-				}
+}
+
+func TaskIndicator[F ui.FloatValue, A, Fail ui.BoolValue](fraction F, active A, failure Fail, onClick func()) ui.Element {
+	el := PresenceMotion(ui.ButtonBase().Style(
+		s.Width(28), s.Height(28), s.NoShrink(true), s.Radius(RadiusS),
+		s.Align(s.Center), s.Justify(s.Center),
+		s.Hover(s.Background(Hover)),
+	).OnClick(onClick))
+	el.Children(func() {
+		ui.Icon(func() *ui.SVG {
+			if readBool(active) || readBool(failure) {
+				return Download
 			}
-			p.StrokePath(&path, 2, Accent)
+			return Check
+		}).Style(
+			s.FontSize(IconPx(16)),
+			s.TextColor(func() s.Color {
+				if readBool(active) || readBool(failure) {
+					return AccentText
+				}
+				return Green
+			}),
+		)
+		ui.Show(failure, func() {
+			ui.Box().Style(s.Position(s.Absolute), s.Top(1), s.Right(1), s.Width(6), s.Height(6), s.Radius(RadiusFull), s.Background(Red))
 		})
-	}
-	if failure {
-		el.Children(func() { ui.Box(c).Absolute().Top(1).Right(1).Size(6, 6).Radius(RadiusFull).Background(Red) })
-	}
+	})
+	el.Draw(func(p *ui.Painter, r ui.Rect) {
+		if !ui.Untrack(func() bool { return readBool(active) }) {
+			return
+		}
+		frac := max(0, min(1, ui.Untrack(func() float64 { return readFloat(fraction) })))
+		p.Border(ui.Rect{X: r.X + 2, Y: r.Y + 2, W: r.W - 4, H: r.H - 4}, LineSoft, 2, RadiusFull)
+		var path ui.Path
+		for i := 0; i <= 48; i++ {
+			a := -math.Pi/2 + 2*math.Pi*frac*float64(i)/48
+			x, y := r.X+r.W/2+float32(math.Cos(a))*(r.W/2-2), r.Y+r.H/2+float32(math.Sin(a))*(r.H/2-2)
+			if i == 0 {
+				path.MoveTo(x, y)
+			} else {
+				path.LineTo(x, y)
+			}
+		}
+		p.StrokePath(&path, 2, Accent)
+	})
+	ui.Effect(func() {
+		_ = readBool(active)
+		_ = readFloat(fraction)
+		el.Repaint()
+	})
 	return el
 }
 
@@ -48,42 +122,52 @@ type Identity struct {
 	Switch, Open bool
 }
 
-func IdentityHeader(c *ui.Context, id Identity, onToggle func(), actions func()) ui.Element {
-	return ui.Row(c).FillWidth().Height(H(44, Heading, Caption)).Shrink(0).Gap(12).AlignItems(ui.Center).Children(func() {
+func IdentityHeader(id Identity, onToggle func(), actions func()) ui.Element {
+	return ui.Row().Style(s.Width(s.Fill), s.Height(H(44, Heading, Caption)), s.NoShrink(true), s.Gap(12), s.Align(s.Center)).Children(func() {
 		var trigger ui.Element
 		if id.Switch {
-			trigger = ui.ButtonBase(c).Grow(1).Basis(0).MinWidth(0).Gap(12).AlignItems(ui.Center).Radius(RadiusM).OnClick(onToggle).Label(locales.SwitchInstance()).Expanded(id.Open)
-			if trigger.FocusVisible() {
-				FocusRing(trigger)
-			}
+			trigger = ui.ButtonBase().Group().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(12), s.Align(s.Center), s.Radius(RadiusM)).
+				OnClick(onToggle).Label(locales.SwitchInstance()).Expanded(id.Open)
+			FocusRing(trigger)
 		} else {
-			trigger = ui.Row(c).Grow(1).Basis(0).MinWidth(0).Gap(12).AlignItems(ui.Center)
+			trigger = ui.Row().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(12), s.Align(s.Center))
 		}
 		trigger.Children(func() {
-			imageIcon(c, id.Icon, id.Video, 44, Cube, locales.InstanceIcon())
-			ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(4).Children(func() {
-				ui.Row(c).FillWidth().MinWidth(0).Gap(4).AlignItems(ui.Center).Children(func() {
-					Line(c, id.Name, Heading).Shrink(1).Tooltip(id.Name).ContentTransition(ValueMotion)
+			imageIcon(id.Icon, id.Video, 44, Cube, locales.InstanceIcon())
+			ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(4)).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(4), s.Align(s.Center)).Children(func() {
+					Line(id.Name, Heading).Style(s.Shrink(1)).Tooltip(id.Name).ContentTransition(ValueMotion)
 					if id.Switch {
-						bg, ink, rotation := ui.Transparent, Muted, float32(0)
-						switch {
-						case id.Open:
-							bg, ink, rotation = AccentSoft, AccentText, 180
-						case trigger.Pressed():
-							bg, ink = Press, Text
-						case trigger.Hovered() || trigger.FocusVisible():
-							bg, ink = Hover, Text
-						}
-						ui.Box(c).Size(24, 24).Shrink(0).Radius(RadiusS).Center().Background(trigger.AnimateColor("chev-bg", bg, MotionFast)).Children(func() {
-							ui.Icon(c, ChevronDown).FontSize(IconPx(16)).TextColor(trigger.AnimateColor("chev-fg", ink, MotionFast)).AnimatePose(ui.Pose{Rotate: rotation}, MotionFast)
+						ui.Box().Style(
+							s.Width(24), s.Height(24), s.NoShrink(true), s.Radius(RadiusS), s.Align(s.Center), s.Justify(s.Center),
+							s.Background(s.Transparent),
+							s.When(!id.Open,
+								s.GroupFocusWithin(s.Background(Hover)),
+								s.GroupHover(s.Background(Hover)),
+								s.GroupPressed(s.Background(Press)),
+							),
+							s.When(id.Open, s.Background(AccentSoft)),
+							ui.Animate(&ui.Transition{Animation: MotionFast, Colors: true}),
+						).Children(func() {
+							ui.Icon(ChevronDown).Style(
+								s.FontSize(IconPx(16)),
+								s.TextColor(Muted),
+								s.When(!id.Open,
+									s.GroupFocusWithin(s.TextColor(Text)),
+									s.GroupHover(s.TextColor(Text)),
+									s.GroupPressed(s.TextColor(Text)),
+								),
+								s.When(id.Open, s.TextColor(AccentText), s.Rotate(180)),
+								ui.Animate(&ui.Transition{Animation: MotionFast, Colors: true, Pose: true}),
+							)
 						})
 					}
 				})
-				Line(c, id.Meta, Caption).Tooltip(id.Meta).ContentTransition(ValueMotion)
+				Line(id.Meta, Caption).Tooltip(id.Meta).ContentTransition(ValueMotion)
 			})
 		})
 		if actions != nil {
-			ui.Row(c).Shrink(0).Gap(8).AlignItems(ui.Center).Children(actions)
+			ui.Row().Style(s.NoShrink(true), s.Gap(8), s.Align(s.Center)).Children(actions)
 		}
 	})
 }
@@ -97,26 +181,27 @@ type Row struct {
 	OnClick               func()
 }
 
-func ListRow(c *ui.Context, data Row, trailing func(bool)) ui.Element {
-	if data.Key != nil {
-		c.Key(data.Key)
-	}
+func ListRow(data Row, trailing func(bool)) ui.Element {
 	height := RowDoubleH()
 	if data.Subtitle == "" {
 		height = RowSingleH()
 	}
 	var el ui.Element
 	if data.OnClick != nil {
-		el = RowButton(c, data.Title, data.Selected, data.OnClick).Height(height).Padding(0, 8).Gap(12).Radius(RadiusM)
+		el = RowButton(data.Title, data.Selected, data.OnClick).Style(s.Height(height), s.Padding(0, 8), s.Gap(12), s.Radius(RadiusM))
 	} else {
-		el = ui.Row(c).FillWidth().Height(height).Padding(0, 8).Gap(12).Radius(RadiusM).AlignItems(ui.Center).Justify(ui.Start)
+		el = ui.Row().Style(s.Width(s.Fill), s.Height(height), s.Padding(0, 8), s.Gap(12), s.Radius(RadiusM), s.Align(s.Center), s.Justify(s.Start))
 	}
+	if data.Key != nil {
+		el.Key(data.Key)
+	}
+	el.Group()
 	return el.Children(func() {
 		if data.Lead != nil {
 			data.Lead()
 		}
-		ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
 				color := Text
 				if data.Muted {
 					color = Muted
@@ -124,23 +209,23 @@ func ListRow(c *ui.Context, data Row, trailing func(bool)) ui.Element {
 				if data.Selected {
 					color = AccentText
 				}
-				title := Line(c, data.Title, Strong).Shrink(1).TextColor(color)
+				title := Line(data.Title, Strong).Style(s.Shrink(1), s.TextColor(color))
 				if data.Subtitle == "" && data.Tags != "" {
-					title.Shrink(0)
+					title.Style(s.NoShrink(true))
 				}
 				if data.Badge != nil {
 					data.Badge()
 				}
 				if data.Tags != "" {
-					Line(c, data.Tags, Caption).MinWidth(0).Shrink(100)
+					Line(data.Tags, Caption).Style(s.MinWidth(0), s.Shrink(100))
 				}
 			})
 			if data.Subtitle != "" {
-				Line(c, data.Subtitle, Caption)
+				Line(data.Subtitle, Caption)
 			}
 		})
 		if trailing != nil {
-			trailing(el.Hovered() || el.FocusVisible())
+			trailing(false)
 		}
 	})
 }
@@ -151,35 +236,43 @@ type TileData struct {
 	Running, Current, Target, Disabled bool
 }
 
-func Tile(c *ui.Context, data TileData, onClick, onLaunch func()) ui.Element {
-	el := RowButton(c, data.Title, data.Current, onClick).Height(H(56, Strong, Caption)).Padding(0, 8).Gap(12).Radius(RadiusM)
-	if data.Target && !data.Current && !el.Hovered() && !el.Pressed() {
-		el.Background(Hover)
-	}
-	if el.FocusVisible() {
-		FocusRing(el)
-	}
+func Tile(data TileData, onClick, onLaunch func()) ui.Element {
+	el := RowButton(data.Title, data.Current, onClick).Group().Style(
+		s.Height(H(56, Strong, Caption)), s.Padding(0, 8), s.Gap(12), s.Radius(RadiusM),
+		s.When(data.Target && !data.Current, s.Background(Hover)),
+	)
+	FocusRing(el)
+	hovered := ui.NewSignal(false)
+	el.OnHover(hovered.Set)
 	return el.Children(func() {
-		ui.Box(c).Size(40, 40).Shrink(0).Children(func() {
-			InstanceIcon(c, data.Icon, 40)
+		ui.Box().Style(s.Width(40), s.Height(40), s.NoShrink(true)).Children(func() {
+			InstanceIcon(data.Icon, 40)
 			if data.Running {
-				ui.Box(c).Absolute().Right(-1).Bottom(-1).Size(10, 10).Radius(RadiusFull).Background(Surface).Center().Children(func() { ui.Box(c).Size(6, 6).Radius(RadiusFull).Background(Green) })
+				ui.Box().Style(s.Position(s.Absolute), s.Right(-1), s.Bottom(-1), s.Width(10), s.Height(10), s.Radius(RadiusFull), s.Background(Surface), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+					ui.Box().Style(s.Width(6), s.Height(6), s.Radius(RadiusFull), s.Background(Green))
+				})
 			}
 		})
-		ui.Column(c).Grow(1).MinWidth(0).Children(func() {
+		ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
 			color := Text
 			if data.Current {
 				color = AccentText
 			}
-			Line(c, data.Title, Strong).TextColor(color)
-			Line(c, data.Subtitle, Caption)
+			Line(data.Title, Strong).Style(s.TextColor(color))
+			Line(data.Subtitle, Caption)
 		})
-		ui.Box(c).Width(28).Shrink(0).Children(func() {
-			if !data.Current && (el.Hovered() || el.FocusVisible()) && onLaunch != nil {
-				QuickAction(c, false, locales.LaunchGame(), onLaunch).Disabled(data.Disabled)
+		ui.Box().Style(s.Width(28), s.NoShrink(true)).Children(func() {
+			if !data.Current && onLaunch != nil {
+				ui.Show(func() bool { return hovered.Get() || el.FocusVisible() }, func() {
+					QuickAction(false, locales.LaunchGame(), onLaunch).Disabled(data.Disabled)
+				})
 			}
 		})
 	})
+}
+
+func paintFocusRing(p *ui.Painter, r ui.Rect, radius float32) {
+	p.Border(ui.Rect{X: r.X - 4, Y: r.Y - 4, W: r.W + 8, H: r.H + 8}, Accent, 2, radius+4)
 }
 
 func FocusRing(el ui.Element, radii ...float32) ui.Element {
@@ -187,9 +280,14 @@ func FocusRing(el ui.Element, radii ...float32) ui.Element {
 	if len(radii) > 0 {
 		radius = radii[0]
 	}
-	color, radius := Accent, radius+4
+	ui.Effect(func() {
+		_ = el.FocusVisible()
+		el.Repaint()
+	})
 	return el.FocusRing(false).DrawOver(func(p *ui.Painter, r ui.Rect) {
-		p.Stroke(ui.Rect{X: r.X - 4, Y: r.Y - 4, W: r.W + 8, H: r.H + 8}, color, radius, 2)
+		if el.FocusVisible() {
+			paintFocusRing(p, r, radius)
+		}
 	})
 }
 
@@ -199,92 +297,121 @@ type CellData struct {
 	Running                bool
 }
 
-func InstanceCell(c *ui.Context, data CellData, onClick func()) ui.Element {
-	el := ui.ButtonBase(c).Column().Height(CellH()).FillWidth().Padding(16, 8, 12, 8).Gap(8).AlignItems(ui.Center).Radius(RadiusM).OnClick(onClick).Label(data.Title)
-	bg := ui.Transparent
-	if el.Pressed() {
-		bg = Press
-	} else if el.Hovered() || el.FocusVisible() {
-		bg = Hover
-	}
-	if el.FocusVisible() {
-		FocusRing(el)
-	}
-	showCellHint(c, el, data.Stats)
-	return LayoutMotion(el).Background(el.AnimateColor("cell-bg", bg, MotionFast)).Children(func() {
-		ui.Box(c).Size(48, 48).Shrink(0).Children(func() {
-			InstanceIcon(c, data.Icon, 48)
-			if data.Running {
-				ui.Box(c).Absolute().Right(-1).Bottom(-1).Size(10, 10).Radius(RadiusFull).Background(Surface).Center().Children(func() { ui.Box(c).Size(6, 6).Radius(RadiusFull).Background(Green) })
-			}
+func InstanceCell(cell func() CellData, onClick func()) ui.Element {
+	el := ui.ButtonBase().Style(
+		s.Direction(s.Vertical), s.Height(CellH()), s.Width(s.Fill),
+		s.Padding(16, 8, 12, 8), s.Gap(8), s.Align(s.Center), s.Radius(RadiusM),
+		s.Background(s.Transparent),
+		s.Hover(s.Background(Hover)),
+		s.FocusVisible(s.Background(Hover)),
+		s.Pressed(s.Background(Press)),
+		ui.Animate(&ui.Transition{Animation: MotionFast, Colors: true}),
+	).OnClick(onClick).Label(func() string { return cell().Title })
+	FocusRing(el)
+	showCellHint(el, func() string { return cell().Stats })
+	return LayoutMotion(el).Children(func() {
+		ui.Box().Style(s.Width(48), s.Height(48), s.NoShrink(true)).Children(func() {
+			ui.DynamicOn(func() *ui.Bitmap { return cell().Icon }, func(icon *ui.Bitmap) {
+				InstanceIcon(icon, 48)
+			})
+			ui.Show(func() bool { return cell().Running }, func() {
+				ui.Box().Style(s.Position(s.Absolute), s.Right(-1), s.Bottom(-1), s.Width(10), s.Height(10), s.Radius(RadiusFull), s.Background(Surface), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+					ui.Box().Style(s.Width(6), s.Height(6), s.Radius(RadiusFull), s.Background(Green))
+				})
+			})
 		})
-		ui.Column(c).FillWidth().MinWidth(0).Children(func() {
-			Line(c, data.Title, Strong).TextAlign(ui.Center)
-			Line(c, data.Subtitle, Caption).TextAlign(ui.Center)
+		ui.Column().Style(s.Width(s.Fill), s.MinWidth(0)).Children(func() {
+			Line(func() string { return cell().Title }, Strong).Style(s.TextAlign(s.Center))
+			Line(func() string { return cell().Subtitle }, Caption).Style(s.TextAlign(s.Center))
 		})
 	})
 }
 
-func showCellHint(c *ui.Context, el ui.Element, text string) {
-	since := ui.Local(el, "cell-hover", func() time.Time { return time.Time{} })
-	if !el.Hovered() || text == "" {
-		*since = time.Time{}
-		return
+func showCellHint[V ui.StringValue](el ui.Element, text V) {
+	c := ui.Current()
+	show := ui.NewSignal(false)
+	var cancel func()
+	stop := func() {
+		if cancel != nil {
+			cancel()
+			cancel = nil
+		}
 	}
-	if since.IsZero() {
-		*since = c.Now()
-	}
-	if remaining := 500*time.Millisecond - c.Now().Sub(*since); remaining > 0 {
-		c.After(remaining)
-		return
-	}
-	ui.Overlay(c, func() {
-		ui.Box(c).AttachTo(el, ui.AnchorBottom, ui.AnchorTop).Top(4).Padding(8, 12).Radius(RadiusM).Background(Surface).Border(1, LineColor).Shadow(0, 8, 24, 0, Shadow).PassThrough().Role(ui.RoleTooltip).Children(func() { Line(c, text, Caption).MaxWidth(W(320)) })
+	el.OnHover(func(in bool) {
+		stop()
+		if !in {
+			show.Set(false)
+			return
+		}
+		cancel = c.After(500*time.Millisecond, func() {
+			cancel = nil
+			show.Set(true)
+		})
+	})
+	el.OnPress(func(down bool) {
+		if down {
+			stop()
+			show.Set(false)
+		}
+	})
+	ui.OnCleanup(stop)
+	ui.Show(func() bool { return show.Get() && readString(text) != "" }, func() {
+		ui.AttachTo(el, ui.Placement{Side: ui.SideBottom, Align: s.Center, Offset: 4}, func(panel ui.Element) {
+			panel.Style(
+				s.Padding(8, 12), s.Radius(RadiusM), s.Background(Surface),
+				s.BorderWidth(1), s.BorderColor(LineColor),
+				s.Shadow(s.BoxShadow{X: 0, Y: 8, Blur: 24, Color: Shadow}),
+			).PassThrough(true).Role(ui.RoleTooltip)
+			Line(text, Caption).Style(s.MaxWidth(W(320)))
+		})
 	})
 }
 
-func InsertionPlaceholder(c *ui.Context, target ui.Element, width, height float32) ui.Element {
-	return LayoutMotion(ui.Box(c).AttachTo(target, ui.AnchorTopLeft, ui.AnchorTopLeft).Size(width, height).Radius(RadiusM).Background(AccentSoft).PassThrough().Label(locales.InstanceInsertionPoint()))
+func InsertionPlaceholder(_ ui.Element, width, height float32) ui.Element {
+	return LayoutMotion(ui.Box().Style(s.Width(width), s.Height(height), s.Radius(RadiusM), s.Background(AccentSoft)).PassThrough(true).Label(locales.InstanceInsertionPoint()))
 }
 
-func MeterBar(c *ui.Context, game, other float64) ui.Element {
+func MeterBar(game, other float64) ui.Element {
 	game = max(0, min(1, game))
 	other = max(0, min(1-game, other))
-	return ui.Row(c).FillWidth().Height(6).Radius(RadiusFull).Background(LineSoft).Clip().Children(func() {
+	return ui.Row().Style(s.Width(s.Fill), s.Height(6), s.Radius(RadiusFull), s.Background(LineSoft), s.Overflow(s.Clip)).Children(func() {
 		if game > 0 {
-			ui.Box(c).WidthPercent(float32(game) * 100).Height(6).Radius(RadiusFull).Background(Accent).Transition(ui.ElementTransition{Size: !scaleReflow, Animation: &MotionFast})
+			ui.Box().Style(s.Width(s.Percent(float32(game)*100)), s.Height(6), s.Radius(RadiusFull), s.Background(Accent), ui.Animate(&ui.Transition{Animation: MotionFast, Size: !scaleReflow}))
 		}
 		if game > 0 && other > 0 {
-			ui.Box(c).Width(2).Height(6).Shrink(0)
+			ui.Box().Style(s.Width(2), s.Height(6), s.NoShrink(true))
 		}
 		if other > 0 {
-			ui.Box(c).WidthPercent(float32(other) * 100).Height(6).Radius(RadiusFull).Background(ProgressMuted).Shrink(1).Transition(ui.ElementTransition{Size: !scaleReflow, Animation: &MotionFast})
+			ui.Box().Style(s.Width(s.Percent(float32(other)*100)), s.Height(6), s.Radius(RadiusFull), s.Background(ProgressMuted), s.Shrink(1), ui.Animate(&ui.Transition{Animation: MotionFast, Size: !scaleReflow}))
 		}
 	})
 }
 
-func Meter(c *ui.Context, label string, game, other float64, value, tooltip string, valueWidth float32) ui.Element {
-	return ui.Row(c).FillWidth().Height(H(24, Caption)).Gap(8).AlignItems(ui.Center).Tooltip(tooltip).Children(func() {
-		Label(c, label, Caption).Width(W(40)).Shrink(0).SingleLine()
-		ui.Box(c).Grow(1).MinWidth(16).Children(func() { MeterBar(c, game, other) })
-		Label(c, value, Caption).TextColor(Text).Width(valueWidth).Shrink(0).SingleLine().TextAlign(ui.End).ContentTransition(NumberMotion)
+func Meter(label string, game, other float64, value, tooltip string, valueWidth float32) ui.Element {
+	return ui.Row().Style(s.Width(s.Fill), s.Height(H(24, Caption)), s.Gap(8), s.Align(s.Center)).Tooltip(tooltip).Children(func() {
+		Label(label, Caption).Style(s.Width(W(40)), s.NoShrink(true), s.SingleLine(true))
+		ui.Box().Style(s.Grow(1), s.MinWidth(16)).Children(func() { MeterBar(game, other) })
+		Label(value, Caption).Style(s.TextColor(Text), s.Width(valueWidth), s.NoShrink(true), s.SingleLine(true), s.TextAlign(s.End)).ContentTransition(NumberMotion)
 	})
 }
 
-func MeterLegend(c *ui.Context, game, other string) ui.Element {
-	return ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
+func MeterLegend(game, other string) ui.Element {
+	return ui.Row().Style(s.Gap(12), s.Align(s.Center)).Children(func() {
 		for i, text := range []string{game, other} {
 			color := Accent
 			if i == 1 {
 				color = ProgressMuted
 			}
-			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() { StatusDot(c, color); Label(c, text, Caption).SingleLine().Shrink(0) })
+			ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
+				StatusDot(color)
+				Label(text, Caption).Style(s.SingleLine(true), s.NoShrink(true))
+			})
 		}
 	})
 }
 
-func ChartBar(c *ui.Context, value, peak float64, height float32, today bool) ui.Element {
-	return ui.Box(c).FillWidth().Height(height).Children(func() {
+func ChartBar(value, peak float64, height float32, today bool) ui.Element {
+	return ui.Box().Style(s.Width(s.Fill), s.Height(height)).Children(func() {
 		barHeight, color := float32(2), LineColor
 		if value > 0 && peak > 0 {
 			barHeight, color = max(4, height*float32(value/peak)), ChartMuted
@@ -292,71 +419,93 @@ func ChartBar(c *ui.Context, value, peak float64, height float32, today bool) ui
 				color = Accent
 			}
 		}
-		ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(barHeight).Background(color).Radius(3, 3, 0, 0).Transition(ui.ElementTransition{Size: !scaleReflow, Colors: true, Animation: &MotionFast})
+		ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0), s.Height(barHeight), s.Background(color), ui.Animate(&ui.Transition{Animation: MotionFast, Size: !scaleReflow, Colors: true}), s.Radius(3, 3, 0, 0))
 	})
 }
 
-func Input(c *ui.Context, value *string, unit ...string) ui.Element {
-	el := ui.TextInputBase(c, value).Height(ControlH()).MinWidth(0).Radius(RadiusS).Background(InsetColor).TextColor(Text).FontSize(FontPx(Body)).FontWeight(weight(Body)).Border(0, ui.Transparent).Padding(0, 10)
-	if el.FocusVisible() {
-		FocusRing(el, RadiusS)
-	}
+func Input(value *ui.Signal[string], unit ...string) *ui.TextInputElement {
+	el := ui.TextInputBase(value)
+	el.Style(
+		s.Height(ControlH()), s.MinWidth(0), s.Radius(RadiusS),
+		s.Background(InsetColor), s.TextColor(Text),
+		s.FontSize(FontPx(Body)), s.FontWeight(s.Weight(weight(Body))),
+		s.BorderWidth(0), s.BorderColor(s.Transparent), s.Padding(0, 10),
+	)
+	FocusRing(el.Element, RadiusS)
 	if len(unit) > 0 && unit[0] != "" {
-		width := TextWidth(c, unit[0], Caption)
-		el.PaddingEnd(width + 16)
+		u := unit[0]
+		width := TextWidth(u, Caption)
+		el.Style(s.PaddingEnd(width + 16))
+		layout := ui.ShapeText(u, s.Of(s.FontSize(FontPx(Caption)), s.FontWeight(s.Weight(weight(Caption)))), 0)
 		el.DrawOver(func(p *ui.Painter, r ui.Rect) {
-			p.Text(r.X+r.W-width-8, r.Y+(r.H-LinePx(Caption))/2, unit[0], FontPx(Caption), Muted)
-		})
-	}
-	return el
-}
-
-func SearchInput(c *ui.Context, query *string, label string, loading ...bool) ui.Element {
-	el := Input(c, query).Padding(0, 32).Placeholder(label).Label(label)
-	handle := ui.Local(el, "search-input", func() ui.Handle { return ui.Handle{} })
-	el.Bind(handle)
-	clear := func() { *query = ""; c.Resolve(*handle).SetChanged().Focus() }
-	if *query != "" {
-		el.OnShortcut(0, ui.KeyEscape, clear)
-	}
-	el.Draw(func(p *ui.Painter, r ui.Rect) {
-		p.Icon(Search, ui.Rect{X: r.X + 8, Y: r.Y + (r.H-16)/2, W: 16, H: 16}, Muted)
-	})
-	busy := len(loading) > 0 && loading[0]
-	if (busy || *query != "") && el.InView() {
-		ui.Overlay(c, func() {
-			if busy {
-				c.Key("search-loading")
-				ui.Spinner(c).Size(16, 16).AttachTo(el, ui.AnchorEnd, ui.AnchorEnd).Left(-8).PassThrough()
-			} else {
-				c.Key("search-clear")
-				IconButton(c, Close, false, clear).AttachTo(el, ui.AnchorEnd, ui.AnchorEnd).Left(-4).Size(24, 24).KeepFocus().Label(locales.ClearSearch())
+			p.Text(layout, r.X+r.W-width-8, r.Y+(r.H-LinePx(Caption))/2, Muted)
+			if el.FocusVisible() {
+				paintFocusRing(p, r, RadiusS)
 			}
 		})
 	}
 	return el
 }
 
+func SearchInput(query *ui.Signal[string], label string, loading ...any) *ui.TextInputElement {
+	el := Input(query)
+	clear := func() {
+		el.ReplaceText(0, math.MaxInt, "")
+		el.Focus()
+	}
+	el.Placeholder(label).Search().OnTextKey(func(k ui.TextKey) bool {
+		if k.Key != ui.KeyEscape || k.Mods != 0 || query.Peek() == "" {
+			return false
+		}
+		clear()
+		return true
+	})
+	el.Style(s.Padding(0, 32)).Label(label).Children(func() {
+		ui.Box().Style(s.Position(s.Absolute), s.Left(8), s.Top(0), s.Bottom(0), s.Justify(s.Center)).PassThrough(true).Children(func() {
+			ui.Icon(Search).Style(s.FontSize(IconPx(16)), s.TextColor(Muted))
+		})
+		if len(loading) > 0 {
+			busy := loading[0]
+			isBusy := func() bool { return readAnyBool(busy) }
+			ui.Show(isBusy, func() {
+				ui.Box().Key("search-loading").Style(s.Position(s.Absolute), s.Right(8), s.Top(0), s.Bottom(0), s.Justify(s.Center)).PassThrough(true).Children(func() {
+					ui.Spinner().Style(s.Width(16), s.Height(16))
+				})
+			})
+			ui.Show(func() bool { return !isBusy() && query.Get() != "" }, func() {
+				ui.Box().Key("search-clear").Style(s.Position(s.Absolute), s.Right(4), s.Top(0), s.Bottom(0), s.Justify(s.Center)).Children(func() {
+					IconButton(Close, false, clear).Style(s.Width(24), s.Height(24)).KeepFocus().Label(locales.ClearSearch())
+				})
+			})
+		} else {
+			ui.Show(func() bool { return query.Get() != "" }, func() {
+				ui.Box().Key("search-clear").Style(s.Position(s.Absolute), s.Right(4), s.Top(0), s.Bottom(0), s.Justify(s.Center)).Children(func() {
+					IconButton(Close, false, clear).Style(s.Width(24), s.Height(24)).KeepFocus().Label(locales.ClearSearch())
+				})
+			})
+		}
+	})
+	return el
+}
+
 // ListEnd is part of the scroll content, so loading more never shifts the list.
-func ListEnd(c *ui.Context, count int, loading bool, failure string, more bool, retry func()) ui.Element {
-	return ui.Row(c).FillWidth().Height(H(40, Strong)).Gap(8).Center().Children(func() {
+func ListEnd(count int, loading bool, failure string, more bool, retry func()) ui.Element {
+	return ui.Row().Style(s.Width(s.Fill), s.Height(H(40, Strong)), s.Gap(8), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 		switch {
 		case loading:
-			c.Key("more-spinner")
-			ui.Spinner(c).Size(16, 16)
-			Label(c, locales.LoadingMore(), Caption)
+			ui.Spinner().Key("more-spinner").Style(s.Width(16), s.Height(16))
+			Label(locales.LoadingMore(), Caption)
 		case failure != "":
-			Line(c, failure, Caption).MaxWidth(320)
-			Ghost(c, locales.Retry(), retry).Height(TabH())
+			Line(failure, Caption).Style(s.MaxWidth(320))
+			Ghost(locales.Retry(), retry).Style(s.Height(TabH()))
 		case !more:
-			Label(c, fmt.Sprintf(locales.ShowingAll(), count), Caption)
+			Label(fmt.Sprintf(locales.ShowingAll(), count), Caption)
 		}
 	})
 }
 
-func NearListEnd(c *ui.Context, state *ui.ListState, count int) bool {
-	first, last := state.Visible()
-	return state.Bounds(c).H > 0 && count-last <= max(1, last-first)
+func NearListEnd[T any, K comparable](list *ui.ListElement[T, K]) bool {
+	return list != nil && list.AtEnd()
 }
 
 type VersionRowData struct {
@@ -374,48 +523,49 @@ type InstallProgress struct {
 	Cancel            func()
 }
 
-func InstallTail(c *ui.Context, data InstallProgress, width float32) ui.Element {
-	return ui.Row(c).Width(W(width)).Shrink(0).Gap(8).AlignItems(ui.Center).Justify(ui.End).Children(func() {
-		Progress(c, data.Fraction).Width(W(80)).Height(4).Shrink(1).MinWidth(16)
-		Label(c, fmt.Sprintf("%.0f%%", max(0, data.Fraction)*100), Caption).TextColor(Text).Width(W(32)).Shrink(0).TextAlign(ui.End)
-		IconButton(c, Close, false, data.Cancel).Size(28, 28).Label(locales.CancelInstallation()).Tooltip(locales.CancelInstallation()).Disabled(data.Canceling)
+func InstallTail(data InstallProgress, width float32) ui.Element {
+	return ui.Row().Style(s.Width(W(width)), s.NoShrink(true), s.Gap(8), s.Align(s.Center), s.Justify(s.End)).Children(func() {
+		Progress(data.Fraction).Style(s.Width(W(80)), s.Height(4), s.Shrink(1), s.MinWidth(16))
+		Label(fmt.Sprintf("%.0f%%", max(0, data.Fraction)*100), Caption).Style(s.TextColor(Text), s.Width(W(32)), s.NoShrink(true), s.TextAlign(s.End))
+		IconButton(Close, false, data.Cancel).Style(s.Width(28), s.Height(28)).Label(locales.CancelInstallation()).Tooltip(locales.CancelInstallation()).Disabled(data.Canceling)
 	})
 }
 
-func VersionRow(c *ui.Context, data VersionRowData, action func()) ui.Element {
+func VersionRow(data VersionRowData, action func()) ui.Element {
 	if data.Installing.Active {
 		data.Subtitle = locales.Installing2() + " " + data.Installing.Name + " · " + data.Installing.Status
 	}
-	return ListRow(c, Row{Title: data.Title, Subtitle: data.Subtitle, OnClick: action, Lead: func() {
-		ui.Box(c).Width(W(48)).Shrink(0).Children(func() {
+	return ListRow(Row{Title: data.Title, Subtitle: data.Subtitle, OnClick: action, Lead: func() {
+		ui.Box().Style(s.Width(W(48)), s.NoShrink(true)).Children(func() {
 			if data.Installing.Active {
-				c.Key("install-spinner")
-				ui.Spinner(c).Size(16, 16)
+				ui.Spinner().Key("install-spinner").Style(s.Width(16), s.Height(16))
 			} else {
-				Badge(c, data.Channel, data.Tone)
+				Badge(data.Channel, data.Tone)
 			}
 		})
 	}, Badge: func() {
 		if data.Badge != "" {
-			Badge(c, data.Badge, AccentTone)
+			Badge(data.Badge, AccentTone)
 		}
 	}}, func(bool) {
-		tail := float32(160)
-		if !Compact(c) {
-			tail = 248
+		tail := func() float32 {
+			if !Compact() {
+				return 248
+			}
+			return 160
 		}
-		ui.Row(c).Width(W(tail)).Shrink(0).Gap(8).AlignItems(ui.Center).Justify(ui.End).Children(func() {
+		ui.Row().Style(s.Width(func() s.Length { return s.Px(W(tail())) }), s.NoShrink(true), s.Gap(8), s.Align(s.Center), s.Justify(s.End)).Children(func() {
 			if data.Installing.Active {
-				InstallTail(c, data.Installing, tail)
+				InstallTail(data.Installing, tail())
 				return
 			}
-			if !Compact(c) {
-				ui.Column(c).Width(W(160)).Shrink(0).AlignItems(ui.End).Children(func() {
-					Line(c, data.Compatibility, Caption)
-					Line(c, data.Detail, Caption)
+			ui.Show(func() bool { return !Compact() }, func() {
+				ui.Column().Style(s.Width(W(160)), s.NoShrink(true), s.Align(s.End)).Children(func() {
+					Line(data.Compatibility, Caption)
+					Line(data.Detail, Caption)
 				})
-			}
-			Button(c, data.Action, action).Height(TabH()).Width(W(80)).Padding(0, 8).Disabled(data.Disabled)
+			})
+			Button(data.Action, action).Style(s.Height(TabH()), s.Width(W(80)), s.Padding(0, 8)).Disabled(data.Disabled)
 		})
 	})
 }

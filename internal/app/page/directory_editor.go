@@ -3,6 +3,7 @@ package page
 import (
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/UruhaLushia/tomori/internal/kit"
@@ -18,37 +19,81 @@ type DirectoryEditorActions struct {
 	Browse, Save, Cancel func()
 }
 
-func DirectoryEditor(c *ui.Context, data *DirectoryEditorData, actions DirectoryEditorActions) {
-	c.Key("directory-editor")
-	dialog := kit.Dialog(c, &data.Open, kit.DialogS, func(back, panel ui.Element) {
+func DirectoryEditor(data func() *DirectoryEditorData, actions DirectoryEditorActions) {
+	open := dialogOpen(func() bool {
+		d := data()
+		return d != nil && d.Open
+	}, actions.Cancel)
+
+	nameSig, commitName := bindReader(func() string {
+		if d := data(); d != nil {
+			return d.Name
+		}
+		return ""
+	}, func(v string) {
+		if d := data(); d != nil {
+			d.Name = v
+		}
+	}, nil)
+
+	pathSig, commitPath := bindReader(func() string {
+		if d := data(); d != nil {
+			return d.Path
+		}
+		return ""
+	}, func(v string) {
+		if d := data(); d != nil {
+			d.Path = v
+		}
+	}, nil)
+
+	saving := func() bool {
+		d := data()
+		return d != nil && d.Saving
+	}
+
+	kit.Dialog(open, kit.DialogS, func(back, panel ui.Element) {
+		panel.Key("directory-editor")
 		panel.Children(func() {
-			kit.DialogHeader(c, data.Title, actions.Cancel)
-			ui.Column(c).FillWidth().Gap(8).Children(func() {
-				kit.Label(c, locales.Name(), kit.Body).TextColor(kit.Muted)
-				c.Key("directory-name")
-				kit.Input(c, &data.Name).FillWidth().Placeholder(locales.DirectoryName()).Disabled(data.Saving)
+			ui.DynamicOn(func() string {
+				if d := data(); d != nil {
+					return d.Title
+				}
+				return ""
+			}, func(title string) {
+				kit.DialogHeader(title, actions.Cancel)
 			})
-			ui.Column(c).FillWidth().Gap(8).Children(func() {
-				kit.Label(c, locales.Path(), kit.Body).TextColor(kit.Muted)
-				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-					c.Key("directory-path")
-					kit.Input(c, &data.Path).Grow(1).MinWidth(0).Label(locales.DirectoryPath()).Disabled(data.Saving)
-					kit.Button(c, locales.Browse(), actions.Browse).Disabled(data.Saving)
+			ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+				kit.Label(locales.Name(), kit.Body).Style(s.TextColor(kit.Muted))
+				kit.Input(nameSig).Placeholder(locales.DirectoryName()).OnChange(commitName).Key("directory-name").Style(s.Width(s.Fill)).Disabled(saving)
+			})
+			ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+				kit.Label(locales.Path(), kit.Body).Style(s.TextColor(kit.Muted))
+				ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+					kit.Input(pathSig).OnChange(commitPath).Key("directory-path").Style(s.Grow(1), s.MinWidth(0)).Label(locales.DirectoryPath()).Disabled(saving)
+					kit.Button(locales.Browse(), actions.Browse).Disabled(saving)
 				})
 			})
-			if data.Error != "" {
-				kit.ErrorText(c, data.Error)
-			}
-			kit.DialogFooter(c, func() {
-				if data.Saving {
-					ui.Spinner(c)
-				}
-				ui.Spacer(c)
-				kit.Primary(c, locales.Save(), actions.Save).Disabled(data.Saving || strings.TrimSpace(data.Path) == "")
+			ui.Show(func() bool {
+				d := data()
+				return d != nil && d.Error != ""
+			}, func() {
+				kit.ErrorText(func() string {
+					if d := data(); d != nil {
+						return d.Error
+					}
+					return ""
+				})
+			})
+			kit.DialogFooter(func() {
+				ui.Show(saving, func() {
+					ui.Spinner()
+				})
+				ui.Spacer()
+				kit.Primary(locales.Save(), actions.Save).Disabled(func() bool {
+					return saving() || strings.TrimSpace(pathSig.Get()) == ""
+				})
 			})
 		})
 	})
-	if dialog.Dismissed() {
-		actions.Cancel()
-	}
 }

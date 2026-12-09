@@ -33,17 +33,19 @@ var instanceTabs = [...]struct {
 }
 
 func (p *Instances) changeTab(tab string, actions InstancesActions) {
-	if p.tab == tab {
+	p.init()
+	if p.tab.Peek() == tab {
 		return
 	}
-	p.tab, p.files = tab, ui.ListState{}
+	p.tab.Set(tab)
 	if tab != "servers" {
-		p.serverMembersOpen = false
+		p.serverMembersOpen.Set(false)
 	}
+	prevIndex := p.tabIndex.Peek()
 	for i, item := range instanceTabs {
 		if item.id == tab {
-			p.tabForward = i > p.tabIndex
-			p.tabIndex = i
+			p.tabForward.Set(i > prevIndex)
+			p.tabIndex.Set(i)
 			p.tabStrip.Reveal(i)
 			break
 		}
@@ -57,29 +59,39 @@ func (p *Instances) changeTab(tab string, actions InstancesActions) {
 	}
 }
 
-func (p *Instances) contentTabs(c *ui.Context, data InstancesData, actions InstancesActions) {
-	tabs := make([]kit.ScrollTab, 0, len(instanceTabs))
-	for _, tab := range instanceTabs {
-		count := 0
-		switch tab.id {
-		case "":
-		case "worlds":
-			count = len(data.Content.Summary.Worlds)
-		case "screenshots":
-			count = len(data.Content.Summary.Screenshots)
-		case "servers":
-			if data.Servers != nil {
-				count = len(data.Servers.List.Entries)
+func (p *Instances) contentTabs(data func() InstancesData, actions InstancesActions) {
+	ui.Dynamic(func() {
+		d := data()
+		active := p.tab.Get()
+		tabs := make([]kit.ScrollTab, 0, len(instanceTabs))
+		for _, tab := range instanceTabs {
+			count := 0
+			switch tab.id {
+			case "":
+			case "worlds":
+				count = len(d.Content.Summary.Worlds)
+			case "screenshots":
+				count = len(d.Content.Summary.Screenshots)
+			case "servers":
+				if d.Servers != nil {
+					count = len(d.Servers.List.Entries)
+				}
+			default:
+				count = d.Content.Summary.Resources[resource.Kind(tab.id)].Total
 			}
-		default:
-			count = data.Content.Summary.Resources[resource.Kind(tab.id)].Total
+			id := tab.id
+			tabs = append(tabs, kit.ScrollTab{
+				Label:    tab.label(),
+				Icon:     tab.icon,
+				Selected: active == id,
+				Count:    count,
+				OnClick:  func() { p.changeTab(id, actions) },
+			})
 		}
-		id := tab.id
-		tabs = append(tabs, kit.ScrollTab{Label: tab.label(), Icon: tab.icon, Selected: p.tab == id, Count: count, OnClick: func() { p.changeTab(id, actions) }})
-	}
-	kit.ScrollTabs(c, &p.tabStrip, tabs)
+		kit.ScrollTabs(&p.tabStrip, tabs)
+	})
 }
 
-func (p *Instances) overview(c *ui.Context, v minecraft.Instance, data InstancesData, actions InstancesActions) {
-	p.libraryOverview(c, v, data, actions)
+func (p *Instances) overview(vFn func() minecraft.Instance, data func() InstancesData, actions InstancesActions) {
+	p.libraryOverview(vFn, data, actions)
 }

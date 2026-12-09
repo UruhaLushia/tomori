@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/UruhaLushia/tomori/internal/config"
@@ -16,291 +16,357 @@ import (
 )
 
 type Appearance struct {
-	accent        ui.Color
-	accentModel   string
-	accentOpen    bool
-	font          fontChoice
-	logFont       fontChoice
-	zoomModel     int
-	zoomIndex     int
-	pendingWeight int
-	weightModel   int
-	pendingScale  int
-	scaleModel    int
-	scaleInput    ui.Handle
-	scaleFocused  bool
-	scaleCommit   time.Time
+	zoomIndex *ui.Signal[int]
+	zoomModel int
 }
 
-func resetButtonWidth(c *ui.Context) float32 {
-	return max(kit.W(96), kit.TextWidth(c, locales.RestoreDefault(), kit.Body)+kit.W(16))
+func resetButtonWidth() float32 {
+	return max(kit.W(96), kit.TextWidth(locales.RestoreDefault(), kit.Body)+kit.W(16))
 }
 
-func (p *Appearance) View(c *ui.Context, cfg *config.Appearance, fonts []string, currentZoom, maxZoom int, previewZoom, zoom func(int), save, gpuChanged, fpsChanged func()) {
-	if p.accentModel != cfg.Accent {
-		p.accent = kit.ParseColor(cfg.Accent)
-		p.accentModel = cfg.Accent
-	}
-	ui.Column(c).FillWidth().Shrink(0).Gap(kit.S24).Children(func() {
-		kit.Group(c, locales.Theme(), func() {
-			kit.SettingRow(c, locales.AccentColor(), "", func() {
-				p.accentPicker(c, cfg, save)
+func (p *Appearance) View(cfg *config.Appearance, rev *ui.Signal[uint64], fonts func() []string, zoom func() (current, max int), previewZoom, applyZoom func(int), save, gpuChanged, fpsChanged func()) {
+	colorMode, commitColorMode := bindValue(&cfg.ColorMode, save, rev)
+	nav, commitNav := bindValue(&cfg.Navigation, save, rev)
+	gpu, commitGPU := bindValue(&cfg.GPU, gpuChanged, rev)
+	showFPS, commitShowFPS := bindValue(&cfg.ShowFPS, fpsChanged, rev)
+	fontSig, commitFont := bindValue(&cfg.Font, save, rev)
+	logFontSig, commitLogFont := bindValue(&cfg.LogFont, save, rev)
+
+	ui.Column().Style(s.Width(s.Fill), s.NoShrink(true), s.Gap(kit.S24)).Children(func() {
+		kit.Group(locales.Theme(), func() {
+			kit.SettingRow(locales.AccentColor(), "", func() {
+				accentPicker(cfg, rev, save)
 			})
-			kit.Divider(c)
-			kit.SettingRow(c, locales.ColorMode(), "", func() {
-				kit.Segmented(c, &cfg.ColorMode, locales.System(), locales.Light(), locales.Dark()).OnChange(save)
-			})
-		})
-		kit.Group(c, locales.Layout(), func() {
-			kit.SettingRow(c, locales.Navigation(), "", func() {
-				kit.Segmented(c, &cfg.Navigation, locales.Sidebar(), locales.TopBar(), locales.IconsOnly()).OnChange(save)
-			})
-			kit.Divider(c)
-			p.interfaceZoom(c, currentZoom, maxZoom, previewZoom, zoom)
-		})
-		kit.Group(c, locales.Rendering(), func() {
-			kit.SettingRow(c, locales.GpuAcceleration(), "", func() {
-				kit.Segmented(c, &cfg.GPU, locales.Auto(), locales.ForceGpu(), locales.ForceCpu()).OnChange(gpuChanged)
+			kit.Divider()
+			kit.SettingRow(locales.ColorMode(), "", func() {
+				kit.Segmented(colorMode, locales.System(), locales.Light(), locales.Dark()).OnChange(commitColorMode)
 			})
 		})
-		kit.Group(c, locales.Debug(), func() {
-			kit.SettingRow(c, locales.ShowFps(), "", func() {
-				kit.Switch(c, &cfg.ShowFPS).Label(locales.ShowFps()).OnChange(fpsChanged)
+		kit.Group(locales.Layout(), func() {
+			kit.SettingRow(locales.Navigation(), "", func() {
+				kit.Segmented(nav, locales.Sidebar(), locales.TopBar(), locales.IconsOnly()).OnChange(commitNav)
+			})
+			kit.Divider()
+			p.interfaceZoom(zoom, previewZoom, applyZoom)
+		})
+		kit.Group(locales.Rendering(), func() {
+			kit.SettingRow(locales.GpuAcceleration(), "", func() {
+				kit.Segmented(gpu, locales.Auto(), locales.ForceGpu(), locales.ForceCpu()).OnChange(commitGPU)
 			})
 		})
-		kit.Group(c, locales.Fonts(), func() {
-			kit.SettingRow(c, locales.UiFont(), "", func() {
-				p.font.input(c, &cfg.Font, fonts, locales.UiFont(), save)
+		kit.Group(locales.Debug(), func() {
+			kit.SettingRow(locales.ShowFps(), "", func() {
+				kit.Switch(showFPS).Label(locales.ShowFps()).OnChange(commitShowFPS)
 			})
-			kit.Divider(c)
-			p.fontWeight(c, cfg, save)
-			kit.Divider(c)
-			p.fontScale(c, cfg, save)
-			kit.Divider(c)
-			kit.FormWideRow(c, "", "", func() {
-				ui.Row(c).FillWidth().Gap(16).AlignItems(ui.Center).Children(func() {
-					kit.Line(c, locales.LogFont(), kit.Body).Grow(1)
-					p.logFont.input(c, &cfg.LogFont, fonts, locales.LogFont(), save)
+		})
+		kit.Group(locales.Fonts(), func() {
+			kit.SettingRow(locales.UiFont(), "", func() {
+				fontChoiceInput(fontSig, fonts, locales.UiFont(), commitFont)
+			})
+			kit.Divider()
+			fontWeightSetting(cfg, rev, save)
+			kit.Divider()
+			fontScaleSetting(cfg, rev, save)
+			kit.Divider()
+			kit.FormWideRow("", "", func() {
+				ui.Row().Style(s.Width(s.Fill), s.Gap(16), s.Align(s.Center)).Children(func() {
+					kit.Line(locales.LogFont(), kit.Body).Style(s.Grow(1))
+					fontChoiceInput(logFontSig, fonts, locales.LogFont(), commitLogFont)
 				})
-				kit.Inset(c, ui.Box(c)).FillWidth().Padding(8, 12).Children(func() { kit.Line(c, "[12:34:56] [INFO] Preparing spawn area: 100%", kit.Mono).TextColor(kit.Muted) })
+				kit.Inset(ui.Box()).Style(s.Width(s.Fill), s.Padding(8, 12)).Children(func() {
+					kit.Line("[12:34:56] [INFO] Preparing spawn area: 100%", kit.Mono).Style(s.TextColor(kit.Muted))
+				})
 			})
 		})
 	})
 }
 
 func (p *Appearance) CancelZoomPreview() {
-	p.zoomIndex = max(0, slices.Index(config.ZoomSteps[:], p.zoomModel))
+	if p.zoomIndex != nil {
+		p.zoomIndex.Set(max(0, slices.Index(config.ZoomSteps[:], p.zoomModel)))
+	}
 }
 
-func (p *Appearance) interfaceZoom(c *ui.Context, current, maximum int, preview, apply func(int)) {
-	current = min(current, maximum)
-	last := max(0, slices.Index(config.ZoomSteps[:], maximum))
-	if p.zoomModel != current {
-		p.zoomModel = current
+func (p *Appearance) interfaceZoom(zoom func() (current, max int), preview, apply func(int)) {
+	currentNow := func() int {
+		cur, m := zoom()
+		return min(cur, m)
+	}
+	p.zoomModel = ui.Untrack(currentNow)
+	if p.zoomIndex == nil {
+		p.zoomIndex = ui.NewSignal(max(0, slices.Index(config.ZoomSteps[:], p.zoomModel)))
+	}
+	ui.Watch(currentNow, func(cur, _ int) {
+		p.zoomModel = cur
 		p.CancelZoomPreview()
-	}
-	p.zoomIndex = max(0, min(last, p.zoomIndex))
-	selected := config.ZoomSteps[p.zoomIndex]
-	stage := func(index int) {
-		p.zoomIndex = max(0, min(last, index))
-		value := config.ZoomSteps[p.zoomIndex]
-		if value == current {
-			value = 0
-		}
-		preview(value)
-	}
-	commit := func(index int) {
-		p.zoomIndex = max(0, min(last, index))
-		preview(0)
-		apply(config.ZoomSteps[p.zoomIndex])
-	}
-	ui.Row(c).FillWidth().MinHeight(kit.H(52, kit.Body)).Padding(12, 0).Gap(16).AlignItems(ui.Center).Children(func() {
-		kit.Line(c, locales.InterfaceScale(), kit.Body).Grow(1).Basis(0).MinWidth(kit.W(120))
-		ui.Row(c).Width(kit.W(420)).MinWidth(kit.W(252)).MaxWidthPercent(100).Shrink(1).Gap(8).AlignItems(ui.Center).Justify(ui.End).Children(func() {
-			ui.Box(c).Width(resetButtonWidth(c)).Height(kit.TabH()).Children(func() {
-				if selected != min(100, maximum) {
-					kit.Ghost(c, locales.RestoreDefault(), func() { commit(slices.Index(config.ZoomSteps[:], min(100, maximum))) }).Height(kit.TabH())
+	})
+
+	ui.Row().Style(s.Width(s.Fill), s.MinHeight(kit.H(52, kit.Body)), s.Padding(12, 0), s.Gap(16), s.Align(s.Center)).Children(func() {
+		kit.Line(locales.InterfaceScale(), kit.Body).Style(s.Grow(1), s.Basis(0), s.MinWidth(kit.W(120)))
+		ui.DynamicOn(func() int {
+			_, m := zoom()
+			return m
+		}, func(maximum int) {
+			last := max(0, slices.Index(config.ZoomSteps[:], maximum))
+			selected := func() int {
+				idx := max(0, min(last, p.zoomIndex.Get()))
+				return config.ZoomSteps[idx]
+			}
+			stage := func(index int) {
+				idx := max(0, min(last, index))
+				value := config.ZoomSteps[idx]
+				if value == ui.Untrack(currentNow) {
+					value = 0
 				}
-			})
-			c.Key("interface-zoom")
-			slider := kit.StepSlider(c, p.zoomIndex, 0, max(1, last), 1, min(last, slices.Index(config.ZoomSteps[:], 100)), stage, commit).
-				Label(locales.InterfaceScale()).Value(fmt.Sprintf("%d%%", selected)).Range(75, float64(maximum), float64(selected)).Disabled(last == 0)
-			slider.Grow(1).MinWidth(kit.W(80)).MaxWidth(kit.W(240))
-			ui.Row(c).Width(kit.W(88)).Height(kit.ControlH()).Padding(0, 10).Gap(8).Shrink(0).Radius(kit.RadiusS).Background(kit.InsetColor).AlignItems(ui.Center).Children(func() {
-				kit.Line(c, fmt.Sprint(selected), kit.Strong).Grow(1)
-				kit.Label(c, "%", kit.Caption)
+				preview(value)
+			}
+			commit := func(index int) {
+				idx := max(0, min(last, index))
+				p.zoomIndex.Set(idx)
+				preview(0)
+				apply(config.ZoomSteps[idx])
+			}
+			ui.Row().Style(s.Width(kit.W(420)), s.MinWidth(kit.W(252)), s.MaxWidth(s.Percent(100)), s.Shrink(1), s.Gap(8), s.Align(s.Center), s.Justify(s.End)).Children(func() {
+				ui.Box().Style(s.Width(func() s.Length { return s.Px(resetButtonWidth()) }), s.Height(kit.TabH())).Children(func() {
+					ui.Show(func() bool { return selected() != min(100, maximum) }, func() {
+						kit.Ghost(locales.RestoreDefault(), func() { commit(slices.Index(config.ZoomSteps[:], min(100, maximum))) }).Style(s.Height(kit.TabH()))
+					})
+				})
+				kit.StepSlider(p.zoomIndex, 0, max(1, last), 1, min(last, slices.Index(config.ZoomSteps[:], 100)), stage, commit).
+					Key("interface-zoom").
+					Style(s.Grow(1), s.MinWidth(kit.W(80)), s.MaxWidth(kit.W(240))).
+					Label(locales.InterfaceScale()).
+					Value(func() string { return fmt.Sprintf("%d%%", selected()) }).
+					Range(75, float64(maximum), func() float64 { return float64(selected()) }).
+					Disabled(last == 0)
+				ui.Row().Style(s.Width(kit.W(88)), s.Height(kit.ControlH()), s.Padding(0, 10), s.Gap(8), s.NoShrink(true), s.Radius(kit.RadiusS), s.Background(kit.InsetColor), s.Align(s.Center)).Children(func() {
+					kit.Line(func() string { return fmt.Sprint(selected()) }, kit.Strong).Style(s.Grow(1))
+					kit.Label("%", kit.Caption)
+				})
 			})
 		})
 	})
 }
 
-func (p *Appearance) fontWeight(c *ui.Context, cfg *config.Appearance, save func()) {
-	model := cfg.FontWeight
-	if model == 0 {
-		model = config.DefaultFontWeight
+func fontWeightSetting(cfg *config.Appearance, rev *ui.Signal[uint64], save func()) {
+	readModel := func() int {
+		readRev(rev)
+		if cfg.FontWeight == 0 {
+			return config.DefaultFontWeight
+		}
+		return cfg.FontWeight
 	}
-	if p.weightModel != model {
-		p.weightModel, p.pendingWeight = model, model
-	}
-	preview := func(v int) { p.pendingWeight = v }
+	pendingWeight := ui.NewSignal(ui.Untrack(readModel))
+	ui.Watch(readModel, func(v, _ int) { pendingWeight.Set(v) })
+
+	preview := func(v int) { pendingWeight.Set(v) }
 	commit := func(v int) {
 		v = max(100, min(900, int(math.Round(float64(v)/100))*100))
 		preview(v)
 		if cfg.FontWeight != v {
-			cfg.FontWeight, p.weightModel = v, v
-			save()
+			cfg.FontWeight = v
+			if save != nil {
+				save()
+			}
 		}
 	}
-	ui.Row(c).FillWidth().MinHeight(kit.H(52, kit.Body)).Padding(12, 0).Gap(16).AlignItems(ui.Center).Children(func() {
-		kit.Line(c, locales.FontWeight(), kit.Body).Grow(1).Basis(0).MinWidth(kit.W(120))
-		ui.Row(c).Width(kit.W(420)).MinWidth(kit.W(252)).MaxWidthPercent(100).Shrink(1).Gap(8).AlignItems(ui.Center).Justify(ui.End).Children(func() {
-			ui.Box(c).Width(resetButtonWidth(c)).Height(kit.TabH()).Children(func() {
-				if p.pendingWeight != config.DefaultFontWeight {
-					kit.Ghost(c, locales.RestoreDefault(), func() { commit(config.DefaultFontWeight) }).Height(kit.TabH())
-				}
+	ui.Row().Style(s.Width(s.Fill), s.MinHeight(kit.H(52, kit.Body)), s.Padding(12, 0), s.Gap(16), s.Align(s.Center)).Children(func() {
+		kit.Line(locales.FontWeight(), kit.Body).Style(s.Grow(1), s.Basis(0), s.MinWidth(kit.W(120)))
+		ui.Row().Style(s.Width(kit.W(420)), s.MinWidth(kit.W(252)), s.MaxWidth(s.Percent(100)), s.Shrink(1), s.Gap(8), s.Align(s.Center), s.Justify(s.End)).Children(func() {
+			ui.Box().Style(s.Width(func() s.Length { return s.Px(resetButtonWidth()) }), s.Height(kit.TabH())).Children(func() {
+				ui.Show(func() bool { return pendingWeight.Get() != config.DefaultFontWeight }, func() {
+					kit.Ghost(locales.RestoreDefault(), func() { commit(config.DefaultFontWeight) }).Style(s.Height(kit.TabH()))
+				})
 			})
-			c.Key("font-weight")
-			kit.StepSlider(c, p.pendingWeight, 100, 900, 100, config.DefaultFontWeight, preview, commit).
-				Label(locales.FontWeight()).Grow(1).MinWidth(kit.W(80)).MaxWidth(kit.W(240))
-			c.Key("font-weight-value")
-			kit.NumberField(c, &p.pendingWeight, 100, 900, 100, "", locales.FontWeightValue(), func() { commit(p.pendingWeight) })
+			kit.StepSlider(pendingWeight, 100, 900, 100, config.DefaultFontWeight, preview, commit).
+				Key("font-weight").
+				Style(s.Grow(1), s.MinWidth(kit.W(80)), s.MaxWidth(kit.W(240))).
+				Label(locales.FontWeight())
+			kit.NumberField(pendingWeight, 100, 900, 100, "", locales.FontWeightValue(), func() {
+				commit(pendingWeight.Peek())
+			}).Key("font-weight-value")
 		})
 	})
 }
 
-func (p *Appearance) fontScale(c *ui.Context, cfg *config.Appearance, save func()) {
-	model := cfg.FontScale
-	if model == 0 {
-		model = 100
+func fontScaleSetting(cfg *config.Appearance, rev *ui.Signal[uint64], save func()) {
+	c := ui.Current()
+	readModel := func() int {
+		readRev(rev)
+		if cfg.FontScale == 0 {
+			return 100
+		}
+		return cfg.FontScale
 	}
-	if p.scaleModel != model {
-		p.scaleModel, p.pendingScale = model, model
+	pendingScale := ui.NewSignal(ui.Untrack(readModel))
+	ui.Watch(readModel, func(v, _ int) { pendingScale.Set(v) })
+
+	var cancelCommit func()
+	stopTimer := func() {
+		if cancelCommit != nil {
+			cancelCommit()
+			cancelCommit = nil
+		}
 	}
-	preview := func(v int) { p.pendingScale = v }
+	ui.OnCleanup(stopTimer)
+
+	preview := func(v int) { pendingScale.Set(v) }
 	commit := func(v int) {
-		p.scaleCommit = time.Time{}
+		stopTimer()
 		v = max(75, min(config.MaxFontScale, int(math.Round(float64(v)/5))*5))
 		preview(v)
 		if cfg.FontScale != v {
-			cfg.FontScale, p.scaleModel = v, v
-			save()
+			cfg.FontScale = v
+			if save != nil {
+				save()
+			}
 		}
 	}
-	if !p.scaleCommit.IsZero() {
-		if !c.Now().Before(p.scaleCommit) {
-			commit(p.pendingScale)
-		} else {
-			c.After(p.scaleCommit.Sub(c.Now()))
-		}
-	}
-	ui.Column(c).FillWidth().Padding(12, 0).Gap(8).Children(func() {
-		controls := func() {
-			ui.Row(c).Width(kit.W(420)).MinWidth(kit.W(252)).MaxWidthPercent(100).Shrink(1).Gap(8).AlignItems(ui.Center).Justify(ui.End).Children(func() {
+
+	ui.Column().Style(s.Width(s.Fill), s.Padding(12, 0), s.Gap(8)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.MinHeight(kit.H(52, kit.Body)), s.Padding(8, 0), s.Gap(16), s.Align(s.Center)).Children(func() {
+			kit.Line(locales.FontSize(), kit.Body).Style(s.Grow(1), s.Basis(0), s.MinWidth(kit.W(120)))
+			ui.Row().Style(s.Width(kit.W(420)), s.MinWidth(kit.W(252)), s.MaxWidth(s.Percent(100)), s.Shrink(1), s.Gap(8), s.Align(s.Center), s.Justify(s.End)).Children(func() {
 				// Keep this slot fixed so changing the scale never shifts the slider or input.
-				ui.Box(c).Width(resetButtonWidth(c)).Height(kit.TabH()).Children(func() {
-					if p.pendingScale != 100 {
-						kit.Ghost(c, locales.RestoreDefault(), func() { commit(100) }).Height(kit.TabH())
-					}
+				ui.Box().Style(s.Width(func() s.Length { return s.Px(resetButtonWidth()) }), s.Height(kit.TabH())).Children(func() {
+					ui.Show(func() bool { return pendingScale.Get() != 100 }, func() {
+						kit.Ghost(locales.RestoreDefault(), func() { commit(100) }).Style(s.Height(kit.TabH()))
+					})
 				})
-				c.Key("font-scale")
-				slider := kit.StepSlider(c, p.pendingScale, 75, config.MaxFontScale, 5, 100, preview, commit).Label(locales.FontSize())
-				slider.Grow(1).MinWidth(kit.W(80)).MaxWidth(kit.W(240))
-				c.Key("font-scale-value")
-				input := kit.NumberField(c, &p.pendingScale, 75, config.MaxFontScale, 5, "%", locales.FontScalePercentage(), func() {
-					if p.pendingScale != cfg.FontScale {
-						p.scaleCommit = c.Now().Add(300 * time.Millisecond)
+				kit.StepSlider(pendingScale, 75, config.MaxFontScale, 5, 100, preview, commit).
+					Key("font-scale").
+					Style(s.Grow(1), s.MinWidth(kit.W(80)), s.MaxWidth(kit.W(240))).
+					Label(locales.FontSize())
+				var scaleInput ui.Element
+				kit.NumberField(pendingScale, 75, config.MaxFontScale, 5, "%", locales.FontScalePercentage(), func() {
+					stopTimer()
+					if pendingScale.Peek() != cfg.FontScale {
+						cancelCommit = c.After(300*time.Millisecond, func() {
+							cancelCommit = nil
+							if scaleInput.Valid() && scaleInput.Focused() {
+								commit(pendingScale.Peek())
+							}
+						})
 					}
-				}).Bind(&p.scaleInput).OnSubmit(func() { commit(p.pendingScale) })
-				if p.scaleFocused && !p.scaleInput.Focused(c) {
-					commit(p.pendingScale)
-				}
-				p.scaleFocused = input.Focused()
+				}).Key("font-scale-value").Ref(&scaleInput).OnFocusLeave(func() {
+					commit(pendingScale.Peek())
+				})
 			})
-		}
-		ui.Row(c).FillWidth().MinHeight(kit.H(52, kit.Body)).Padding(8, 0).Gap(16).AlignItems(ui.Center).Children(func() {
-			kit.Line(c, locales.FontSize(), kit.Body).Grow(1).Basis(0).MinWidth(kit.W(120))
-			controls()
 		})
-		kit.Inset(c, ui.Column(c)).FillWidth().Padding(8, 16).Gap(4).Children(func() {
-			kit.Line(c, fmt.Sprintf(locales.Preview2(), p.pendingScale), kit.SectionText)
-			kit.WithFontScale(c, p.pendingScale, func() {
-				kit.ListRow(c, kit.Row{Title: locales.NewWorld(), Subtitle: locales.Value1211Survival(), Lead: func() { kit.IconBadge(c, kit.Folder, 32) }}, nil)
+		kit.Inset(ui.Column()).Style(s.Width(s.Fill), s.Padding(8, 16), s.Gap(4)).Children(func() {
+			kit.Line(func() string { return fmt.Sprintf(locales.Preview2(), pendingScale.Get()) }, kit.SectionText)
+			ui.Dynamic(func() {
+				kit.WithFontScale(pendingScale.Get(), func() {
+					kit.ListRow(kit.Row{Title: locales.NewWorld(), Subtitle: locales.Value1211Survival(), Lead: func() { kit.IconBadge(kit.Folder, 32) }}, nil)
+				})
 			})
 		})
 	})
 }
 
-func (p *Appearance) accentPicker(c *ui.Context, cfg *config.Appearance, save func()) {
-	ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-		preset := false
+func accentPicker(cfg *config.Appearance, rev *ui.Signal[uint64], save func()) {
+	accent, commitAccent := bindReader(func() s.Color {
+		readRev(rev)
+		return kit.ParseColor(cfg.Accent)
+	}, func(c s.Color) {
+		cfg.Accent = kit.HexColor(c)
+	}, save)
+	accentOpen := ui.NewSignal(false)
+
+	isPreset := func(c s.Color) bool {
+		for _, v := range kit.AccentPresets {
+			if kit.ParseColor(v) == c {
+				return true
+			}
+		}
+		return false
+	}
+
+	ui.Row().Style(s.Gap(12), s.Align(s.Center)).Children(func() {
 		for _, value := range kit.AccentPresets {
-			c.Key(value)
-			selected := kit.ParseColor(value) == p.accent
-			preset = preset || selected
-			kit.ColorSwatch(c, kit.ParseColor(value), selected, func() { cfg.Accent = value; p.accent = kit.ParseColor(value); p.accentModel = value; save() })
+			presetColor := kit.ParseColor(value)
+			kit.ColorSwatch(presetColor, func() bool { return accent.Get() == presetColor }, func() {
+				accent.Set(presetColor)
+				cfg.Accent = value
+				if save != nil {
+					save()
+				}
+			}).Key(value)
 		}
-		color := p.accent
-		if preset {
-			color = kit.ProgressMuted
-		}
-		button := kit.ColorSwatch(c, color, !preset, func() { p.accentOpen = !p.accentOpen }).Label(locales.CustomAccentColor()).Expanded(p.accentOpen)
-		button.Center().Children(func() { ui.Icon(c, kit.Plus).FontSize(12).TextColor(kit.Surface) })
-		ui.PopoverBase(c, button, &p.accentOpen, func(panel ui.Element) {
-			kit.PopupPanel(c, panel, 240, button).AttachTo(button, ui.AnchorBottomEnd, ui.AnchorTopEnd).Padding(12)
-			ui.ColorPicker(c, &p.accent).FillWidth().MinWidth(0).OnChange(func() { cfg.Accent = kit.HexColor(p.accent); p.accentModel = cfg.Accent; save() })
+		custom := func() bool { return !isPreset(accent.Get()) }
+		button := kit.ColorSwatch(kit.ProgressMuted, custom, func() { accentOpen.Set(!accentOpen.Peek()) }).
+			Style(
+				s.Align(s.Center), s.Justify(s.Center),
+				s.Background(func() s.Color {
+					if custom() {
+						return accent.Get()
+					}
+					return kit.ProgressMuted
+				}),
+			).
+			Label(locales.CustomAccentColor()).
+			Expanded(accentOpen)
+		button.Draw(func(p *ui.Painter, r ui.Rect) {
+			cur := accent.Peek()
+			if !isPreset(cur) || button.FocusVisible() {
+				ring := kit.ProgressMuted
+				if !isPreset(cur) {
+					ring = cur
+				}
+				p.Border(ui.Rect{X: r.X - 2, Y: r.Y - 2, W: r.W + 4, H: r.H + 4}, kit.Surface, 2, kit.RadiusFull)
+				p.Border(ui.Rect{X: r.X - 4, Y: r.Y - 4, W: r.W + 8, H: r.H + 8}, ring, 2, kit.RadiusFull)
+			}
 		})
+		ui.Effect(func() {
+			accent.Get()
+			button.FocusVisible()
+			button.Repaint()
+		})
+		button.Children(func() {
+			ui.Icon(kit.Plus).Style(s.FontSize(12), s.TextColor(kit.Surface))
+		})
+		ui.PopoverBase(button, accentOpen, func(panel ui.Element) {
+			kit.PopupPanel(panel, 240, button).Style(s.Padding(12))
+			ui.ColorPicker(accent).Style(s.Width(s.Fill), s.MinWidth(0)).OnChange(commitAccent)
+		}, ui.Placement{Side: ui.SideBottom, Align: s.End, Offset: 4, EdgeMargin: 8})
 	})
 }
 
-type fontChoice struct {
-	name    string
-	model   string
-	ready   bool
-	open    bool
-	locale  string
-	source  *string
-	count   int
-	options []string
-}
-
-func (f *fontChoice) input(c *ui.Context, value *string, fonts []string, label string, save func()) {
-	var source *string
-	if len(fonts) > 0 {
-		source = &fonts[0]
-	}
-	if !f.ready || f.model != *value || f.locale != i18n.Locale() || f.source != source || f.count != len(fonts) {
-		f.locale, f.source, f.count = i18n.Locale(), source, len(fonts)
-		f.model, f.name, f.ready = *value, *value, true
-		if f.name == "" {
-			f.name = locales.Default()
+func fontChoiceInput(valueSig *ui.Signal[string], fonts func() []string, label string, commitValue func()) {
+	display := func(v string) string {
+		if v == "" {
+			return locales.Default()
 		}
-		f.options = append(f.options[:0], locales.Default())
-		f.options = append(f.options, fonts...)
-		if !slices.Contains(f.options, f.name) {
-			f.options = append(f.options, f.name)
-		}
+		return v
 	}
-	c.Key(label)
-	parts := ui.ComboboxBase(c, &f.name)
-	input := parts.Input.Width(kit.W(240)).MaxWidthPercent(100).Height(kit.ControlH()).MinWidth(0).SingleLine().Tooltip(f.name).Radius(kit.RadiusS).
-		Background(kit.InsetColor).TextColor(kit.Text).FontSize(kit.FontPx(kit.Body)).
-		Border(1, kit.LineColor).Padding(0, 10).PaddingEnd(38).Label(label)
-	input.DrawOver(func(p *ui.Painter, r ui.Rect) {
-		size := float32(12)
-		endWidth := kit.W(36)
-		// Keep long font names from painting over the dropdown affordance.
-		p.Fill(ui.Rect{X: r.X + r.W - endWidth, Y: r.Y + 1, W: endWidth - 1, H: r.H - 2}, kit.InsetColor, 0)
-		p.Icon(kit.ChevronDown, ui.Rect{X: r.X + r.W - size - kit.W(10), Y: r.Y + (r.H-size)/2, W: size, H: size}, kit.Muted)
+	nameSig := ui.NewSignal(display(valueSig.Peek()))
+	ui.Watch(valueSig.Get, func(v, _ string) {
+		want := display(v)
+		if nameSig.Peek() != want {
+			nameSig.Set(want)
+		}
 	})
-	if input.FocusVisible() {
-		kit.FocusRing(input, kit.RadiusS)
-	}
-	wasOpen := f.open
-	shown := f.options
-	if parts.Filtering() {
-		query := strings.ToLower(strings.TrimSpace(f.name))
+
+	options := ui.NewMemoFunc(func() []string {
+		cur := display(valueSig.Get())
+		list := make([]string, 0, 2+len(fonts()))
+		list = append(list, locales.Default())
+		list = append(list, fonts()...)
+		if !slices.Contains(list, cur) {
+			list = append(list, cur)
+		}
+		return list
+	}, slices.Equal)
+
+	parts := ui.ComboboxBase(nameSig)
+	shown := ui.NewMemoFunc(func() []string {
+		opts := options.Get()
+		if !parts.Filtering() {
+			return opts
+		}
+		query := strings.ToLower(strings.TrimSpace(nameSig.Get()))
 		var starts, contains []string
-		for _, option := range f.options {
+		for _, option := range opts {
 			lower := strings.ToLower(option)
 			switch {
 			case strings.HasPrefix(lower, query):
@@ -309,47 +375,84 @@ func (f *fontChoice) input(c *ui.Context, value *string, fonts []string, label s
 				contains = append(contains, option)
 			}
 		}
-		shown = append(starts, contains...)
-	}
+		return append(starts, contains...)
+	}, slices.Equal)
+
+	ui.Watch(parts.Open, func(open, wasOpen bool) {
+		if open && !wasOpen && !ui.Untrack(parts.Filtering) {
+			parts.Input.SetTextSelection(0, math.MaxInt)
+		}
+	})
+	ui.Watch(func() bool {
+		return !parts.Input.Focused() && !parts.Open()
+	}, func(idle, _ bool) {
+		if !idle {
+			return
+		}
+		want := display(valueSig.Peek())
+		if nameSig.Peek() != want {
+			nameSig.Set(want)
+		}
+	})
+
+	input := parts.Input.Key(label).Style(
+		s.Width(kit.W(240)),
+		s.MaxWidth(s.Percent(100)),
+		s.Height(kit.ControlH()),
+		s.MinWidth(0),
+		s.SingleLine(true),
+		s.Radius(kit.RadiusS),
+		s.Background(kit.InsetColor),
+		s.TextColor(kit.Text),
+		s.FontSize(kit.FontPx(kit.Body)),
+		s.BorderWidth(1),
+		s.BorderColor(kit.LineColor),
+		s.Padding(0, 10),
+		s.PaddingEnd(38),
+	).Tooltip(nameSig).Label(label).FocusRing(false)
+	input.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		size := float32(12)
+		endWidth := kit.W(36)
+		// Keep long font names from painting over the dropdown affordance.
+		p.Fill(ui.Rect{X: r.X + r.W - endWidth, Y: r.Y + 1, W: endWidth - 1, H: r.H - 2}, kit.InsetColor, 0)
+		p.Icon(kit.ChevronDown, ui.Rect{X: r.X + r.W - size - kit.W(10), Y: r.Y + (r.H-size)/2, W: size, H: size}, kit.Muted)
+		if input.FocusVisible() {
+			p.Border(ui.Rect{X: r.X - 4, Y: r.Y - 4, W: r.W + 8, H: r.H + 8}, kit.Accent, 2, kit.RadiusS+4)
+		}
+	})
+	ui.Effect(func() {
+		_ = input.FocusVisible()
+		input.Repaint()
+	})
+
 	parts.Popup(func(panel ui.Element) {
-		kit.PopupPanel(c, panel, kit.W(200), parts.Input)
-		panel.MaxHeight(kit.H(360))
-		ui.Scroll(c).Scrollbars(false).Fill().MinHeight(0).Background(kit.Surface).Children(func() {
-			ui.Column(c).FillWidth().Background(kit.Surface).Gap(2).Children(func() {
-				for _, option := range shown {
-					c.Key(option)
-					item := parts.Item(option).FillWidth().Height(kit.ControlH()).Padding(0, 8).Radius(kit.RadiusS).AlignItems(ui.Center).Label(option)
-					bg := kit.Surface
-					if item.Highlighted() || item.Hovered() {
-						bg = kit.Hover
-					}
-					item.Background(bg).Children(func() {
-						kit.Line(c, option, kit.Body).Grow(1).Shrink(1).Tooltip(option)
+		kit.PopupPanel(panel, kit.W(200), parts.Input.Element).Style(s.MaxHeight(kit.H(360)))
+		ui.ScrollView().Scrollbars(false).Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.Background(kit.Surface)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Background(kit.Surface), s.Gap(2)).Children(func() {
+				ui.For(shown, func(option string) string { return option }, func(option string) {
+					parts.Item(option).Style(
+						s.Width(s.Fill),
+						s.Height(kit.ControlH()),
+						s.Padding(0, 8),
+						s.Radius(kit.RadiusS),
+						s.Align(s.Center),
+						s.Background(kit.Surface),
+						s.Hover(s.Background(kit.Hover)),
+						s.Checked(s.Background(kit.Hover)),
+					).Label(option).OnClick(func() {
+						chosen := option
+						if chosen == locales.Default() {
+							chosen = ""
+						}
+						valueSig.Set(chosen)
+						if commitValue != nil {
+							commitValue()
+						}
+					}).Children(func() {
+						kit.Line(option, kit.Body).Style(s.Grow(1), s.Shrink(1)).Tooltip(option)
 					})
-				}
+				})
 			})
 		})
 	})
-	selected, chosen := parts.Chosen()
-	if !wasOpen && parts.Open() && !parts.Filtering() {
-		input.SetTextSelection(0, len([]rune(f.name)))
-	}
-	f.open = parts.Open()
-	if chosen {
-		f.name = selected
-		*value = selected
-		if selected == locales.Default() {
-			*value = ""
-		}
-		f.model = *value
-		save()
-	} else {
-		selected := *value
-		if selected == "" {
-			selected = locales.Default()
-		}
-		if !input.Focused() && !parts.Open() && f.name != selected {
-			f.name = selected
-		}
-	}
 }

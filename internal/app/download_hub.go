@@ -2,10 +2,13 @@ package app
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/UruhaLushia/tomori/internal/app/page"
 	"github.com/UruhaLushia/tomori/internal/kit"
 	"github.com/UruhaLushia/tomori/internal/minecraft"
 	"github.com/UruhaLushia/tomori/internal/resource"
@@ -23,41 +26,44 @@ func downloadResourceKind(category string) (resource.Kind, bool) {
 	return kind, kind == resource.Mod || kind == resource.ResourcePack || kind == resource.ShaderPack || kind == resource.DataPack || kind == resource.World
 }
 
-func (a *app) downloadCategoryTabs(c *ui.Context) {
-	items := make([]kit.ScrollTab, 0, 7)
-	for _, item := range []struct {
-		category string
-		label    string
-	}{
-		{downloadCategoryGame, locales.GameVersion()},
-		{downloadCategoryPack, locales.Modpack()},
-		{string(resource.Mod), locales.Mods()},
-		{string(resource.ResourcePack), locales.ResourcePacks()},
-		{string(resource.ShaderPack), locales.Shaders()},
-		{string(resource.World), locales.Worlds()},
-		{string(resource.DataPack), locales.DataPacks()},
-	} {
-		category := item.category
-		items = append(items, kit.ScrollTab{Label: item.label, Selected: a.downloadCategory == category, OnClick: func() { a.selectDownloadCategory(category) }})
-	}
-	kit.ScrollTabs(c, &a.downloadCategoryStrip, items)
+func (a *app) downloadCategoryTabs() {
+	ui.Dynamic(func() {
+		active := a.downloadCategory.Get()
+		items := make([]kit.ScrollTab, 0, 7)
+		for _, item := range []struct {
+			category string
+			label    string
+		}{
+			{downloadCategoryGame, locales.GameVersion()},
+			{downloadCategoryPack, locales.Modpack()},
+			{string(resource.Mod), locales.Mods()},
+			{string(resource.ResourcePack), locales.ResourcePacks()},
+			{string(resource.ShaderPack), locales.Shaders()},
+			{string(resource.World), locales.Worlds()},
+			{string(resource.DataPack), locales.DataPacks()},
+		} {
+			category := item.category
+			items = append(items, kit.ScrollTab{Label: item.label, Selected: active == category, OnClick: func() { a.selectDownloadCategory(category) }})
+		}
+		kit.ScrollTabs(&a.downloadCategoryStrip, items)
+	})
 }
 
-func (a *app) downloadHeader(c *ui.Context) {
-	ui.Row(c).FillWidth().Height(kit.H(40, kit.Heading)).Gap(8).AlignItems(ui.Center).Children(func() {
-		kit.Label(c, locales.DownloadsPage(), kit.Heading).Shrink(0)
-		ui.Box(c).Grow(1).MinWidth(0).Children(func() { a.downloadCategoryTabs(c) })
+func (a *app) downloadHeader() {
+	ui.Row().Style(s.Width(s.Fill), s.Height(kit.H(40, kit.Heading)), s.Gap(8), s.Align(s.Center)).Children(func() {
+		kit.Label(locales.DownloadsPage(), kit.Heading).Style(s.Shrink(0))
+		ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(func() { a.downloadCategoryTabs() })
 	})
 }
 
 func (a *app) selectDownloadCategory(category string) {
-	if category == "" || category == a.downloadCategory {
+	if category == "" || category == a.downloadCategory.Peek() {
 		return
 	}
 	if a.packBrowser.data.FullPage && category != downloadCategoryPack {
 		a.closeDownloadPackBrowser()
 	}
-	a.downloadCategory = category
+	a.downloadCategory.Set(category)
 	for i, item := range []string{downloadCategoryGame, downloadCategoryPack, string(resource.Mod), string(resource.ResourcePack), string(resource.ShaderPack), string(resource.World), string(resource.DataPack)} {
 		if item == category {
 			a.downloadCategoryStrip.Reveal(i)
@@ -94,19 +100,21 @@ func (a *app) selectDownloadCategory(category string) {
 	r.data.Error, r.data.Status, r.data.Query = "", "", ""
 	a.refreshResourceEntries()
 	a.searchResources("", 0)
+	a.bump(a.dialogsRev)
 }
 
-func (a *app) downloadVersions(c *ui.Context) {
-	ui.Column(c).Grow(1).MinHeight(0).Gap(12).Children(func() {
-		kit.Toolbar(c, func() {
-			kit.Segmented(c, &a.downloadVersionFilter, locales.Release(), locales.Snapshot(), locales.Legacy()).OnChange(func() { a.downloadVersionsList = ui.ListState{} })
-			ui.Spacer(c)
-			kit.SearchField(c, &a.downloadVersionQuery, locales.SearchVersions()).OnChange(func() { a.downloadVersionsList = ui.ListState{} })
-			kit.IconButton(c, kit.Refresh, false, a.loadManifest).Label(locales.RefreshVersions()).Tooltip(locales.RefreshVersions()).Disabled(a.manifestLoading)
-		})
+func (a *app) downloadVersions() {
+	type filteredVersions struct {
+		versions []minecraft.VersionSummary
+		latest   string
+	}
+	filtered := ui.NewMemoFunc(func() filteredVersions {
+		a.downloadsRev.Get()
+		a.instancesRev.Get()
+		filter := a.downloadVersionFilter.Get()
+		query := strings.ToLower(strings.TrimSpace(a.downloadVersionQuery.Get()))
 		versions := make([]minecraft.VersionSummary, 0, len(a.versions))
 		latest := ""
-		query := strings.ToLower(strings.TrimSpace(a.downloadVersionQuery))
 		for _, version := range a.versions {
 			channel := 2
 			switch version.Type {
@@ -115,7 +123,7 @@ func (a *app) downloadVersions(c *ui.Context) {
 			case "snapshot":
 				channel = 1
 			}
-			if channel != a.downloadVersionFilter {
+			if channel != filter {
 				continue
 			}
 			if latest == "" {
@@ -125,60 +133,113 @@ func (a *app) downloadVersions(c *ui.Context) {
 				versions = append(versions, version)
 			}
 		}
-		kit.SectionHeader(c, []string{locales.Release(), locales.Snapshot(), locales.Legacy()}[a.downloadVersionFilter], func() { kit.Label(c, fmt.Sprintf(locales.Total(), len(versions)), kit.Caption) })
-		switch {
-		case a.manifestLoading && len(versions) == 0:
-			kit.Loading(c)
-		case a.manifestError != "" && len(versions) == 0:
-			kit.EmptyState(c, kit.Download, locales.CouldNotLoadVersions(), a.manifestError, func() { kit.Button(c, locales.Retry(), a.loadManifest) })
-		case len(versions) == 0:
-			kit.EmptyState(c, kit.Download, locales.NoGameVersions(), locales.RefreshTheVersionListToInstall(), func() { kit.Button(c, locales.Reload(), a.loadManifest) })
-		default:
-			c.Key("download-version-list")
-			ui.List(c, &a.downloadVersionsList, len(versions)).Grow(1).FillWidth().MinHeight(0).Padding(0, 0, kit.Pad(c), 0).
-				ItemKey(func(i int) any {
-					return versions[i].ID
-				}).Scrollbars(false).Rows(func(row ui.ListRow) {
-				c := row.Context
-				version := versions[row.Index]
-				progress := a.installStatus("game:" + version.ID)
-				tags := version.ReleaseTime.Format("2006-01-02")
-				if version.ReleaseTime.IsZero() {
-					tags = ""
-				}
-				if progress.Active {
-					tags = locales.Installing2() + " " + progress.Name + " · " + progress.Status
-				}
-				kit.ListRow(c, kit.Row{Title: version.ID, Tags: tags, Lead: func() {
-					if progress.Active {
-						ui.Box(c).Size(32, 32).Center().Children(func() { c.Key("install-spinner"); ui.Spinner(c).Size(16, 16) })
-					} else {
-						kit.IconBadge(c, kit.Cube, 32)
-					}
-				}, Badge: func() {
-					if version.ID == latest {
-						kit.Badge(c, locales.Latest(), kit.AccentTone)
-					}
-				}}, func(bool) {
-					if progress.Active {
-						kit.InstallTail(c, progress, 160)
-						return
-					}
-					ui.Row(c).Width(kit.W(160)).Shrink(0).Gap(8).AlignItems(ui.Center).Justify(ui.End).Children(func() {
-						count := 0
-						for _, instance := range a.installedList {
-							if instance.GameVersion == version.ID {
-								count++
-							}
-						}
-						if count > 0 {
-							kit.Line(c, fmt.Sprintf(locales.InstancesInstalled(), count), kit.Caption)
-						}
-						kit.Button(c, locales.Install(), func() { a.openDownloadVersion(version.ID) }).Height(kit.TabH()).Disabled(a.tasksFull() || a.pathBusy)
-					})
-				})
+		return filteredVersions{versions: versions, latest: latest}
+	}, func(x, y filteredVersions) bool {
+		return x.latest == y.latest && slices.Equal(x.versions, y.versions)
+	})
+
+	ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Gap(12)).Children(func() {
+		kit.Toolbar(func() {
+			kit.Segmented(a.downloadVersionFilter, locales.Release(), locales.Snapshot(), locales.Legacy())
+			ui.Spacer()
+			kit.SearchField(a.downloadVersionQuery, locales.SearchVersions())
+			kit.IconButton(kit.Refresh, false, a.loadManifest).Label(locales.RefreshVersions()).Tooltip(locales.RefreshVersions()).Disabled(func() bool {
+				a.downloadsRev.Get()
+				a.instancesRev.Get()
+				return a.manifestLoading
 			})
+		})
+		ui.DynamicOn(a.downloadVersionFilter.Get, func(filter int) {
+			kit.SectionHeader([]string{locales.Release(), locales.Snapshot(), locales.Legacy()}[filter], func() {
+				kit.Label(func() string {
+					return fmt.Sprintf(locales.Total(), len(filtered.Get().versions))
+				}, kit.Caption)
+			})
+		})
+		type versionStage uint8
+		const (
+			stageList versionStage = iota
+			stageLoading
+			stageError
+			stageEmpty
+		)
+		type versionViewState struct {
+			stage versionStage
+			err   string
 		}
+		ui.DynamicOn(func() versionViewState {
+			a.downloadsRev.Get()
+			a.instancesRev.Get()
+			if len(filtered.Get().versions) > 0 {
+				return versionViewState{stage: stageList}
+			}
+			switch {
+			case a.manifestLoading:
+				return versionViewState{stage: stageLoading}
+			case a.manifestError != "":
+				return versionViewState{stage: stageError, err: a.manifestError}
+			default:
+				return versionViewState{stage: stageEmpty}
+			}
+		}, func(st versionViewState) {
+			switch st.stage {
+			case stageLoading:
+				kit.Loading()
+			case stageError:
+				kit.EmptyState(kit.Download, locales.CouldNotLoadVersions(), st.err, func() { kit.Button(locales.Retry(), a.loadManifest) })
+			case stageEmpty:
+				kit.EmptyState(kit.Download, locales.NoGameVersions(), locales.RefreshTheVersionListToInstall(), func() { kit.Button(locales.Reload(), a.loadManifest) })
+			default:
+				ui.List(func() []minecraft.VersionSummary { return filtered.Get().versions }, func(v minecraft.VersionSummary) string {
+					return v.ID
+				}, func(version minecraft.VersionSummary, _ ui.ListRow) {
+					ui.Dynamic(func() {
+						a.downloadsRev.Get()
+						a.instancesRev.Get()
+						a.dialogsRev.Get()
+						latest := filtered.Get().latest
+						progress := a.installStatus("game:" + version.ID)
+						tags := version.ReleaseTime.Format("2006-01-02")
+						if version.ReleaseTime.IsZero() {
+							tags = ""
+						}
+						if progress.Active {
+							tags = locales.Installing2() + " " + progress.Name + " · " + progress.Status
+						}
+						kit.ListRow(kit.Row{Title: version.ID, Tags: tags, Lead: func() {
+							if progress.Active {
+								ui.Box().Style(s.Width(32), s.Height(32), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+									ui.Spinner().Key("install-spinner").Style(s.Width(16), s.Height(16))
+								})
+							} else {
+								kit.IconBadge(kit.Cube, 32)
+							}
+						}, Badge: func() {
+							if version.ID == latest {
+								kit.Badge(locales.Latest(), kit.AccentTone)
+							}
+						}}, func(bool) {
+							if progress.Active {
+								kit.InstallTail(progress, 160)
+								return
+							}
+							ui.Row().Style(s.Width(kit.W(160)), s.NoShrink(true), s.Gap(8), s.Align(s.Center), s.Justify(s.End)).Children(func() {
+								count := 0
+								for _, instance := range a.installedList {
+									if instance.GameVersion == version.ID {
+										count++
+									}
+								}
+								if count > 0 {
+									kit.Line(fmt.Sprintf(locales.InstancesInstalled(), count), kit.Caption)
+								}
+								kit.Button(locales.Install(), func() { a.openDownloadVersion(version.ID) }).Style(s.Height(kit.TabH())).Disabled(a.tasksFull() || a.pathBusy)
+							})
+						})
+					})
+				}).Key("download-version-list").Scrollbars(false).Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0), s.Padding(0, 0, kit.Pad(), 0))
+			}
+		})
 	})
 }
 
@@ -189,15 +250,28 @@ func (a *app) openDownloadVersion(version string) {
 	a.openInstall(version)
 }
 
-func (a *app) downloadPacks(c *ui.Context) {
-	a.packBrowser.data.InstallStatus = a.installStatus
-	if a.packBrowser.data.Open && a.packBrowser.data.FullPage {
-		a.pages.packBrowser.View(c, &a.packBrowser.data, a.downloadPackBrowserActions())
-		return
-	}
-	ui.Column(c).Grow(1).MinHeight(0).Children(func() {
-		kit.EmptyState(c, kit.Cube, locales.OnlineModpacks(), locales.DownloadAModpackFromModrinthOrCurseForgeToCreateAnInstance(), func() {
-			kit.Primary(c, locales.BrowseModpacks(), a.openPackBrowser).Disabled(a.tasksFull() || a.pathBusy)
+func (a *app) downloadPacks() {
+	ui.Show(func() bool {
+		a.dialogsRev.Get()
+		return a.packBrowser.data.Open && a.packBrowser.data.FullPage
+	}, func() {
+		a.pages.packBrowser.View(func() *page.PackBrowserData {
+			a.dialogsRev.Get()
+			a.downloadsRev.Get()
+			if a.packBrowser.data.InstallStatus == nil {
+				a.packBrowser.data.InstallStatus = a.installStatus
+			}
+			return &a.packBrowser.data
+		}, a.downloadPackBrowserActions())
+	}, func() {
+		ui.Column().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
+			kit.EmptyState(kit.Cube, locales.OnlineModpacks(), locales.DownloadAModpackFromModrinthOrCurseForgeToCreateAnInstance(), func() {
+				kit.Primary(locales.BrowseModpacks(), a.openPackBrowser).Disabled(func() bool {
+					a.downloadsRev.Get()
+					a.dialogsRev.Get()
+					return a.tasksFull() || a.pathBusy
+				})
+			})
 		})
 	})
 }
@@ -215,10 +289,10 @@ func (a *app) installStatus(source string) kit.InstallProgress {
 	return kit.InstallProgress{}
 }
 
-func (a *app) downloadNoTarget(c *ui.Context) {
-	ui.Column(c).Grow(1).MinHeight(0).Children(func() {
-		kit.EmptyState(c, kit.Cube, locales.NoAvailableInstances(), locales.CreateOrImportAnInstanceFirstThenDownloadResourcesForIt(), func() {
-			kit.Primary(c, locales.NewInstance(), func() { a.openDownloadVersion("") })
+func (a *app) downloadNoTarget() {
+	ui.Column().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
+		kit.EmptyState(kit.Cube, locales.NoAvailableInstances(), locales.CreateOrImportAnInstanceFirstThenDownloadResourcesForIt(), func() {
+			kit.Primary(locales.NewInstance(), func() { a.openDownloadVersion("") })
 		})
 	})
 }

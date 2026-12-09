@@ -8,7 +8,6 @@ import (
 	"github.com/UruhaLushia/tomori/internal/instancecontent"
 	"github.com/UruhaLushia/tomori/locales"
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
 )
 
 type screenshotEditState struct {
@@ -48,6 +47,7 @@ func (a *app) openScreenshotEdit(file instancecontent.File, mode string) {
 	s.request++
 	s.data = page.ScreenshotEditData{Open: true, Mode: mode, Key: key, Root: root, Directory: directory, File: file}
 	a.pathBusy = true
+	a.bump(a.dialogsRev)
 }
 
 func (a *app) closeScreenshotEdit() {
@@ -61,12 +61,14 @@ func (a *app) closeScreenshotEdit() {
 		a.closeDirectoryPicker()
 	}
 	a.pathBusy = a.pathDialogsOpen()
+	a.bump(a.dialogsRev)
 }
 
 func (a *app) chooseScreenshotDirectory(directory string, request uint64) {
 	s := &a.screenshotEdit
 	if s.data.Open && !s.data.Busy && s.request == request {
 		s.data.Directory, s.data.Error = directory, ""
+		a.bump(a.dialogsRev)
 	}
 }
 
@@ -79,6 +81,7 @@ func (a *app) saveScreenshotEdit() {
 	instance, ok := a.instanceByKey(d.Key)
 	if !ok || instance.ContentDirectory(a.cfg.GameForInstance(d.Key).Isolate) != d.Root {
 		s.data.Error = locales.InstanceDirectoryChangedRefreshAndTryAgain()
+		a.bump(a.dialogsRev)
 		return
 	}
 	label := locales.ExportScreenshot()
@@ -91,6 +94,7 @@ func (a *app) saveScreenshotEdit() {
 	}
 	service, viewID := a.newService(), s.request
 	s.data.Busy, s.data.Error, s.operation = true, "", token
+	a.bump(a.dialogsRev)
 	a.workers.Go(func() {
 		defer service.Close()
 		var result string
@@ -110,27 +114,30 @@ func (a *app) saveScreenshotEdit() {
 					if !operationCanceled(err) {
 						s.data.Error = err.Error()
 					}
+					a.bump(a.dialogsRev)
 				} else if d.Mode == "delete" {
 					a.closeScreenshotEdit()
 				} else {
 					s.data.Result = result
+					a.bump(a.dialogsRev)
 				}
 			}
 			if err == nil && d.Mode == "delete" && a.instanceContent.data.Key == d.Key && a.instanceContent.data.Root == d.Root {
 				a.releaseInstanceMedia()
 				a.inspectInstance(instance, true)
+				a.bump(a.instancesRev)
 			}
 		})
 		a.finishOperation(token, err)
 	})
 }
 
-func (a *app) screenshotEditView(c *ui.Context) {
+func (a *app) screenshotEditView() {
 	s := &a.screenshotEdit
-	if !s.data.Open {
-		return
-	}
-	page.ScreenshotEdit(c, &s.data, page.ScreenshotEditActions{Close: a.closeScreenshotEdit, Save: a.saveScreenshotEdit, Browse: func() {
+	page.ScreenshotEdit(func() *page.ScreenshotEditData {
+		a.dialogsRev.Get()
+		return &s.data
+	}, page.ScreenshotEditActions{Close: a.closeScreenshotEdit, Save: a.saveScreenshotEdit, Browse: func() {
 		if s.data.Open && !s.data.Busy {
 			a.openDirectoryPicker(pickerScreenshotExport, s.data.Directory)
 		}

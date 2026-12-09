@@ -1,6 +1,7 @@
 package page
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/UruhaLushia/tomori/internal/kit"
@@ -25,108 +26,191 @@ type ComponentsActions struct {
 
 type Components struct {
 	initialized bool
-	gameList    ui.ListState
 	gameFilter  InstallDialog
 	editor      InstallDialog
 }
 
-func (p *Components) View(c *ui.Context, data *ComponentsData, actions ComponentsActions) {
-	c.Key("instance-components")
-	if data.Open && !data.Loading && data.Current.Game != "" && !p.initialized {
-		p.initialized = true
-		p.editor.loader, p.editor.loaderVersion = data.Current.Loader, data.Current.LoaderVersion
-		if data.Current.Reason == "" {
-			actions.Loaders(data.Game, p.editor.loader)
-		}
-	}
-	dialog := kit.Dialog(c, &data.Open, kit.DialogS, func(back, panel ui.Element) {
-		panel.Children(func() {
-			kit.DialogHeader(c, locales.InstanceComponents(), actions.Close)
-			kit.Label(c, data.Name, kit.Body).TextColor(kit.Muted).SingleLine().Ellipsis("…")
-			if data.Loading {
-				ui.Row(c).FillWidth().Height(120).Center().Children(func() { ui.Spinner(c) })
-				return
-			}
-			if len(data.Current.Items) > 0 {
-				ui.Scroll(c).Scrollbars(false).FillWidth().Height(float32(min(len(data.Current.Items), 5)) * kit.RowSingleH()).Children(func() {
-					ui.Column(c).FillWidth().Shrink(0).Padding(0, kit.ScrollbarGutter, 0, 0).Children(func() {
-						for i, component := range data.Current.Items {
-							if i > 0 {
-								kit.Divider(c)
-							}
-							ui.Row(c).FillWidth().Padding(12, 0).Gap(12).AlignItems(ui.Center).Children(func() {
-								kit.Label(c, component.Name, kit.Body).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-								if component.Disabled {
-									kit.Pill(c, locales.Disabled2(), kit.Dim)
-								}
-								kit.Label(c, component.Version, kit.Body).TextColor(kit.Muted).SingleLine().Ellipsis("…")
-							})
-						}
-					})
-				})
-			}
-			if data.Current.Reason != "" {
-				kit.ErrorText(c, data.Current.Reason)
-			} else if data.Current.Game != "" {
-				kit.Divider(c)
-				p.gameInput(c, data, actions)
-				if len(p.editor.filtered) == 0 {
-					p.editor.filtered = []minecraft.VersionSummary{{ID: data.Game}}
-				} else {
-					p.editor.filtered[0].ID = data.Game
-				}
-				p.editor.loaderInput(c, InstancesData{Loaders: data.Loaders, Busy: data.Saving}, InstancesActions{Loaders: actions.Loaders})
-				kit.Label(c, locales.InstalledModsMayNoLongerBeCompatibleAfterChangingTheGameVersionOrLoader(), kit.Body).TextColor(kit.Muted).Wrap()
-			}
-			if data.Error != "" {
-				kit.ErrorText(c, data.Error)
-				if data.Current.Game == "" {
-					kit.Button(c, locales.Retry(), actions.Retry)
-				}
-			}
-			if data.Current.Game != "" && data.Current.Reason == "" {
-				kit.DialogFooter(c, func() {
-					if data.Saving {
-						ui.Spinner(c)
-						kit.Label(c, locales.PreparingComponents(), kit.Body).TextColor(kit.Muted)
-					}
-					ui.Spacer(c)
-					changed := data.Game != data.Current.Game || p.editor.loader != data.Current.Loader || p.editor.loader != "" && p.editor.loaderVersion != data.Current.LoaderVersion
-					kit.Primary(c, locales.ApplyChanges(), func() { actions.Save(data.Game, modpack.Loader{ID: p.editor.loader, Version: p.editor.loaderVersion}) }).
-						Disabled(data.Saving || !changed || !p.editor.loaderReady(data.Loaders, data.Game))
-				})
-			}
-		})
-	})
-	if dialog.Dismissed() {
-		actions.Close()
-	}
+func (p *Components) Reset() {
+	p.initialized = false
+	p.gameFilter.reset()
+	p.editor.reset()
 }
 
-func (p *Components) gameInput(c *ui.Context, data *ComponentsData, actions ComponentsActions) {
-	ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-		kit.Label(c, locales.GameVersion(), kit.Body).TextColor(kit.Muted)
-		c.Key("component-game")
-		input := kit.SelectBase(c, &data.Game)
-		kit.SelectTrigger(c, input.Trigger, input.Open()).Grow(1).MinWidth(0).Disabled(data.Saving).Label(locales.SelectGameVersion()).OnChange(func() {
-			p.editor.loaderVersion = ""
-			actions.Loaders(data.Game, p.editor.loader)
-		}).Children(func() {
-			kit.Label(c, data.Game, kit.Body).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-			ui.Icon(c, kit.ChevronRight).FontSize(12).Rotate(90).TextColor(kit.Muted)
+func (p *Components) View(data func() *ComponentsData, actions ComponentsActions) {
+	p.gameFilter.init()
+	p.editor.init()
+	open := dialogOpen(func() bool { return data().Open }, actions.Close)
+	gameSig, _ := bindReader(func() string { return data().Game }, func(v string) { data().Game = v }, nil)
+
+	ui.Watch(open.Get, func(isOpen, _ bool) {
+		if !isOpen {
+			p.initialized = false
+		}
+	})
+
+	ui.Watch(func() bool {
+		d := data()
+		return d.Open && !d.Loading && d.Current.Game != ""
+	}, func(ready, _ bool) {
+		if !ready || p.initialized {
+			return
+		}
+		p.initialized = true
+		d := ui.Untrack(data)
+		p.editor.loader.Set(d.Current.Loader)
+		p.editor.loaderVersion.Set(d.Current.LoaderVersion)
+		if d.Current.Reason == "" && actions.Loaders != nil {
+			actions.Loaders(d.Game, d.Current.Loader)
+		}
+	})
+
+	ui.Watch(gameSig.Get, func(game, _ string) {
+		p.editor.version.Set(game)
+		if len(p.editor.filtered) == 0 {
+			p.editor.filtered = []minecraft.VersionSummary{{ID: game}}
+		} else {
+			p.editor.filtered[0].ID = game
+		}
+	})
+
+	ui.Watch(func() struct {
+		n    int
+		kind string
+	} {
+		d := data().Loaders
+		return struct {
+			n    int
+			kind string
+		}{len(d.Versions), d.Kind}
+	}, func(st, _ struct {
+		n    int
+		kind string
+	}) {
+		d := ui.Untrack(data).Loaders
+		if p.editor.loader.Peek() != "" && st.kind == p.editor.loader.Peek() && len(d.Versions) > 0 && p.editor.loaderVersion.Peek() == "" {
+			p.editor.loaderVersion.Set(d.Versions[0].ID)
+		}
+	})
+
+	kit.Dialog(open, kit.DialogS, func(_, panel ui.Element) {
+		panel.Key("instance-components")
+		panel.Children(func() {
+			kit.DialogHeader(locales.InstanceComponents(), actions.Close)
+			kit.Line(func() string { return data().Name }, kit.Body).Style(s.TextColor(kit.Muted))
+			ui.Show(func() bool { return data().Loading }, func() {
+				ui.Row().Style(s.Width(s.Fill), s.Height(120), s.Align(s.Center), s.Justify(s.Center)).Children(func() { ui.Spinner() })
+			}, func() {
+				ui.Show(func() bool { return len(data().Current.Items) > 0 }, func() {
+					ui.ScrollView().Scrollbars(false).Style(
+						s.Width(s.Fill),
+						s.Height(func() s.Length { return s.Px(float32(min(len(data().Current.Items), 5)) * kit.RowSingleH()) }),
+					).Children(func() {
+						ui.Column().Style(s.Width(s.Fill), s.NoShrink(true), s.Padding(0, kit.ScrollbarGutter, 0, 0)).Children(func() {
+							ui.Dynamic(func() {
+								for i, component := range data().Current.Items {
+									if i > 0 {
+										kit.Divider()
+									}
+									ui.Row().Style(s.Width(s.Fill), s.Padding(12, 0), s.Gap(12), s.Align(s.Center)).Children(func() {
+										kit.Line(component.Name, kit.Body).Style(s.Grow(1))
+										if component.Disabled {
+											kit.Pill(locales.Disabled2(), kit.Dim)
+										}
+										kit.Line(component.Version, kit.Body).Style(s.TextColor(kit.Muted))
+									})
+								}
+							})
+						})
+					})
+				})
+				ui.DynamicOn(func() struct {
+					reason, game string
+				} {
+					d := data()
+					return struct{ reason, game string }{d.Current.Reason, d.Current.Game}
+				}, func(st struct{ reason, game string }) {
+					if st.reason != "" {
+						kit.ErrorText(st.reason)
+						return
+					}
+					if st.game == "" {
+						return
+					}
+					kit.Divider()
+					p.gameInput(gameSig, data, actions)
+					p.editor.loaderInput(func() InstancesData {
+						d := data()
+						return InstancesData{Loaders: d.Loaders, Busy: d.Saving}
+					}, InstancesActions{Loaders: actions.Loaders})
+					kit.Label(locales.InstalledModsMayNoLongerBeCompatibleAfterChangingTheGameVersionOrLoader(), kit.Body).Style(s.TextColor(kit.Muted), s.NoWrap(false))
+				})
+				ui.Show(func() bool { return data().Error != "" }, func() {
+					kit.ErrorText(func() string { return data().Error })
+					ui.Show(func() bool { return data().Current.Game == "" }, func() {
+						kit.Button(locales.Retry(), actions.Retry)
+					})
+				})
+				ui.Show(func() bool {
+					d := data()
+					return d.Current.Game != "" && d.Current.Reason == ""
+				}, func() {
+					kit.DialogFooter(func() {
+						ui.Show(func() bool { return data().Saving }, func() {
+							ui.Spinner()
+							kit.Label(locales.PreparingComponents(), kit.Body).Style(s.TextColor(kit.Muted))
+						})
+						ui.Spacer()
+						kit.Primary(locales.ApplyChanges(), func() {
+							actions.Save(gameSig.Peek(), modpack.Loader{ID: p.editor.loader.Peek(), Version: p.editor.loaderVersion.Peek()})
+						}).Disabled(func() bool {
+							d := data()
+							g := gameSig.Get()
+							l := p.editor.loader.Get()
+							lv := p.editor.loaderVersion.Get()
+							changed := g != d.Current.Game || l != d.Current.Loader || l != "" && lv != d.Current.LoaderVersion
+							return d.Saving || !changed || !p.editor.loaderReady(d.Loaders, g)
+						})
+					})
+				})
+			})
+		})
+	})
+}
+
+func (p *Components) gameInput(gameSig *ui.Signal[string], data func() *ComponentsData, actions ComponentsActions) {
+	ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Center)).Children(func() {
+		kit.Label(locales.GameVersion(), kit.Body).Style(s.TextColor(kit.Muted))
+		input := kit.SelectBase(gameSig)
+		kit.SelectTrigger(input.Trigger, input.Open).Key("component-game").
+			Style(s.Grow(1), s.MinWidth(0)).
+			Disabled(func() bool { return data().Saving }).
+			Label(locales.SelectGameVersion()).
+			OnChange(func() {
+				g := gameSig.Peek()
+				ui.Untrack(data).Game = g
+				p.editor.loaderVersion.Set("")
+				if actions.Loaders != nil {
+					actions.Loaders(g, p.editor.loader.Peek())
+				}
+			}).Children(func() {
+			kit.Line(gameSig, kit.Body).Style(s.Grow(1))
+			ui.Icon(kit.ChevronRight).Style(s.FontSize(12), s.TextColor(kit.Muted), s.Rotate(90))
 		})
 		input.Popup(func(panel ui.Element) {
-			kit.PopupPanel(c, panel, 320, input.Trigger)
-			kit.SearchInput(c, &p.gameFilter.query, locales.SearchVersions())
-			p.gameFilter.filterVersions(data.Versions)
-			if len(data.Versions) == 0 {
-				kit.Button(c, locales.LoadVersionList(), actions.Manifest)
+			filteredFn := func() []minecraft.VersionSummary {
+				return p.gameFilter.filterVersions(data().Versions)
 			}
-			ui.List(c, &p.gameList, len(p.gameFilter.filtered), func(index int) {
-				v := p.gameFilter.filtered[index]
-				c.Key(v.ID)
-				kit.MenuItem(c, input.Item(v.ID), v.ID)
-			}).FillWidth().Padding(0, kit.ScrollbarGutter, 0, 0).Scrollbars(false).Height(min(240, float32(len(p.gameFilter.filtered)*34)))
+			kit.PopupPanel(panel, 320, input.Trigger)
+			kit.SearchInput(p.gameFilter.query, locales.SearchVersions())
+			ui.Show(func() bool { return len(data().Versions) == 0 }, func() {
+				kit.Button(locales.LoadVersionList(), actions.Manifest)
+			})
+			ui.List(filteredFn, func(v minecraft.VersionSummary) string { return v.ID }, func(v minecraft.VersionSummary, _ ui.ListRow) {
+				kit.MenuItem(input.Item(v.ID), v.ID)
+			}).Style(
+				s.Width(s.Fill), s.Padding(0, kit.ScrollbarGutter, 0, 0),
+				s.Height(func() s.Length { return s.Px(min(240, float32(len(filteredFn())*34))) }),
+			).Scrollbars(false)
 		})
 	})
 }

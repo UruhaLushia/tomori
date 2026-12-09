@@ -2,6 +2,7 @@ package app
 
 import (
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/UruhaLushia/tomori/internal/config"
@@ -36,9 +37,11 @@ func (a *app) previewZoom(percent int) {
 		Anchor:    mygo.Rectangle{X: bounds.Width / 2, Y: bounds.Height / 2},
 		Placement: mygo.PlacementBottom, Gap: -target.Height/2 - 1,
 		Width: target.Width, Height: target.Height,
-		Content: ui.View(func(c *ui.Context) {
-			c.Root().Background(ui.Transparent)
-			ui.Box(c).Fill().Radius(kit.RadiusL).Background(color.Alpha(.05)).Border(2, color.Alpha(.85)).PassThrough()
+		Content: ui.View(func() {
+			c := ui.Current()
+			ui.Effect(func() { c.SetTheme(kit.Theme()) })
+			c.Root().Style(s.Background(s.Transparent))
+			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Radius(kit.RadiusL), s.Background(color.Alpha(.05)), s.BorderWidth(2), s.BorderColor(color.Alpha(.85))).PassThrough(true)
 		}),
 	})
 	if err := prepareZoomOutline(outline, a.win, target); err != nil {
@@ -65,5 +68,9 @@ func (a *app) closeZoomOutline() {
 
 func (a *app) cancelZoomOutline() {
 	a.closeZoomOutline()
+	if a.win != nil {
+		a.win.Update(a.pages.appearance.CancelZoomPreview)
+		return
+	}
 	a.pages.appearance.CancelZoomPreview()
 }

@@ -12,7 +12,6 @@ import (
 	"github.com/UruhaLushia/tomori/internal/diagnostic"
 	"github.com/UruhaLushia/tomori/locales"
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
 )
 
 type logDiagnosticState struct {
@@ -51,6 +50,7 @@ func (a *app) openLogDiagnostic() {
 	}
 	s.data = page.LogDiagnosticData{Open: true, Loading: true, Directory: directory, Format: "report"}
 	a.pathBusy = true
+	a.bump(a.dialogsRev)
 	input := a.logSnapshot()
 	var secrets []string
 	for _, account := range a.cfg.Accounts.Entries {
@@ -75,9 +75,11 @@ func (a *app) openLogDiagnostic() {
 			s.data.Loading = false
 			if err != nil {
 				s.data.Error = err.Error()
+				a.bump(a.dialogsRev)
 				return
 			}
 			s.data.Report = report
+			a.bump(a.dialogsRev)
 		})
 	})
 }
@@ -97,6 +99,7 @@ func (a *app) closeLogDiagnostic() {
 		a.closeDirectoryPicker()
 	}
 	a.pathBusy = a.pathDialogsOpen()
+	a.bump(a.dialogsRev)
 }
 
 func (a *app) chooseLogReportDirectory(directory string, request uint64) {
@@ -105,6 +108,7 @@ func (a *app) chooseLogReportDirectory(directory string, request uint64) {
 		return
 	}
 	s.data.Directory, s.data.Error = directory, ""
+	a.bump(a.dialogsRev)
 }
 
 func (a *app) exportLogReport() {
@@ -118,6 +122,7 @@ func (a *app) exportLogReport() {
 		return
 	}
 	s.data.Busy, s.data.Error, s.operation = true, "", token
+	a.bump(a.dialogsRev)
 	service := a.newService()
 	a.workers.Go(func() {
 		defer service.Close()
@@ -132,16 +137,21 @@ func (a *app) exportLogReport() {
 				if !operationCanceled(err) {
 					s.data.Error = err.Error()
 				}
+				a.bump(a.dialogsRev)
 				return
 			}
 			s.data.Result = path
+			a.bump(a.dialogsRev)
 		})
 		a.finishOperation(token, err)
 	})
 }
 
-func (a *app) logDiagnosticView(c *ui.Context) {
-	page.LogDiagnostic(c, &a.logDiagnostic.data, page.LogDiagnosticActions{Close: a.closeLogDiagnostic, Export: a.exportLogReport, Browse: func() {
+func (a *app) logDiagnosticView() {
+	page.LogDiagnostic(func() *page.LogDiagnosticData {
+		a.dialogsRev.Get()
+		return &a.logDiagnostic.data
+	}, page.LogDiagnosticActions{Close: a.closeLogDiagnostic, Export: a.exportLogReport, Browse: func() {
 		if a.logDiagnostic.data.Open && !a.logDiagnostic.data.Busy {
 			a.openDirectoryPicker(pickerLogReport, a.logDiagnostic.data.Directory)
 		}

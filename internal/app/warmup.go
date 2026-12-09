@@ -5,6 +5,7 @@ import (
 	"runtime/debug"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/UruhaLushia/tomori/internal/kit"
@@ -29,17 +30,18 @@ func (a *app) reclaimStartupMemory() {
 }
 
 func (a *app) warmup() {
-	ui.Render(func(c *ui.Context) {
-		c.SetTheme(kit.Theme())
-		ui.Column(c).Fill().Lang(c.Locale()).Children(func() {
+	ui.Render(func() {
+		c := ui.Current()
+		c.SetTheme(kit.PeekTheme())
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Lang(c.Locale()).Children(func() {
 			for _, size := range []float32{10, 11, 12, 13, 14} {
-				kit.Preheat(c, locales.InstancesPage()+locales.Settings()+locales.AccountsPage()+locales.Network()+locales.Appearance()+locales.Logs()+locales.Java()+" 0123", size, false, false)
+				kit.Preheat(locales.InstancesPage()+locales.Settings()+locales.AccountsPage()+locales.Network()+locales.Appearance()+locales.Logs()+locales.Java()+" 0123", size, false, false)
 			}
 			for _, size := range []float32{13, 14, 15, 16, 20, 24} {
-				kit.Preheat(c, locales.InstancesPage()+locales.Settings()+locales.AccountsPage()+locales.Network()+locales.Appearance()+locales.Logs()+locales.Java()+" Minecraft", size, false, true)
+				kit.Preheat(locales.InstancesPage()+locales.Settings()+locales.AccountsPage()+locales.Network()+locales.Appearance()+locales.Logs()+locales.Java()+" Minecraft", size, false, true)
 			}
 			for _, size := range []float32{11, 12} {
-				kit.Preheat(c, locales.Value123456LaunchingMinecraft(), size, true, false)
+				kit.Preheat(locales.Value123456LaunchingMinecraft(), size, true, false)
 			}
 		})
 	}, 480, 320, 1)

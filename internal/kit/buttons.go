@@ -1,159 +1,182 @@
 package kit
 
-import "github.com/egoist/mygo/ui"
+import (
+	"reflect"
 
-var hoverAnim = MotionFast
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
 
-func IconButton(c *ui.Context, icon *ui.SVG, active bool, onClick func()) ui.Element {
-	return iconButton(c, icon, active, onClick, MotionFast)
-}
-
-func SideNavIconButton(c *ui.Context, icon *ui.SVG, active bool, onClick func()) ui.Element {
-	return iconButton(c, icon, active, onClick, MotionInOut)
-}
-
-func iconButton(c *ui.Context, icon *ui.SVG, active bool, onClick func(), animation ui.Animation) ui.Element {
-	el := ui.ButtonBase(c).Size(32, 32).Shrink(0).Radius(RadiusS).Center().OnClick(onClick)
-	target := ui.Transparent
-	switch {
-	case active:
-		target = AccentSoft
-	case el.Hovered():
-		target = Hover
+// boolReader returns a getter for v and whether v is reactive.
+func boolReader[B ui.BoolValue](v B) (func() bool, bool) {
+	switch x := any(v).(type) {
+	case bool:
+		return func() bool { return x }, false
+	case func() bool:
+		return x, true
+	case *ui.Signal[bool]:
+		return x.Get, true
+	case *ui.Memo[bool]:
+		return x.Get, true
+	case *ui.Async[bool]:
+		return x.Get, true
+	default:
+		b := reflect.ValueOf(v).Bool()
+		return func() bool { return b }, false
 	}
-	ControlMotion(el).Background(el.AnimateColor("bg", target, animation))
-	return el.Children(func() {
-		color := Muted
-		if active {
-			color = AccentText
-		} else if el.Hovered() {
-			color = Text
-		}
-		ui.Icon(c, icon).FontSize(IconPx(16)).TextColor(el.AnimateColor("fg", color, animation)).ContentTransition(ImageMotion)
+}
+
+// whenCond bridges ui.BoolValue to style.When.
+func whenCond[B ui.BoolValue](v B, attrs ...s.Attr) s.Attr {
+	switch x := any(v).(type) {
+	case bool:
+		return s.When(x, attrs...)
+	case func() bool:
+		return s.When(x, attrs...)
+	case *ui.Signal[bool]:
+		return s.When(x, attrs...)
+	case *ui.Memo[bool]:
+		return s.When(x, attrs...)
+	case *ui.Async[bool]:
+		return s.When(x.Get, attrs...)
+	default:
+		return s.When(reflect.ValueOf(v).Bool(), attrs...)
+	}
+}
+
+func IconButton[B ui.BoolValue](icon *ui.SVG, active B, onClick func()) ui.Element {
+	return iconButton(icon, active, onClick, s.Attr{})
+}
+
+func SideNavIconButton[B ui.BoolValue](icon *ui.SVG, active B, onClick func()) ui.Element {
+	return iconButton(icon, active, onClick, ui.Animate(&ui.Transition{Animation: MotionInOut, Colors: true, Position: true, Pose: true}))
+}
+
+func iconButton[B ui.BoolValue](icon *ui.SVG, active B, onClick func(), anim s.Attr) ui.Element {
+	return ControlMotion(ui.ButtonBase()).Style(
+		s.Size(32, 32), s.NoShrink(true), s.Radius(RadiusS), s.Align(s.Center), s.Justify(s.Center),
+		s.Background(s.Transparent), s.TextColor(Muted),
+		s.Hover(s.Background(Hover), s.TextColor(Text)),
+		whenCond(active, s.Background(AccentSoft), s.TextColor(AccentText), s.Hover()),
+		anim,
+	).OnClick(onClick).Children(func() {
+		ui.Icon(icon).Style(s.FontSize(IconPx(16))).ContentTransition(ImageMotion)
 	})
 }
 
-func WindowButton(c *ui.Context, icon *ui.SVG, danger bool, onClick func()) ui.Element {
-	el := ui.ButtonBase(c).Size(28, 28).Shrink(0).Radius(RadiusS).Center()
-	el.OnClick(onClick)
-	hovered := el.Hovered()
-	background := ui.Transparent
-	switch {
-	case hovered && danger:
-		background = Red
-	case hovered:
-		background = Hover
+func WindowButton(icon *ui.SVG, danger bool, onClick func()) ui.Element {
+	hover := s.Hover(s.Background(Hover))
+	if danger {
+		hover = s.Hover(s.Background(Red), s.TextColor(accentInk(Red)))
 	}
-	el.Background(el.AnimateColor("bg", background, MotionFast))
-	return el.Children(func() {
-		color := Muted
-		if hovered && danger {
-			color = accentInk(Red)
-		}
-		ui.Icon(c, icon).FontSize(IconPx(16)).TextColor(color)
+	return ui.ButtonBase().Style(
+		s.Size(28, 28), s.NoShrink(true), s.Radius(RadiusS), s.Align(s.Center), s.Justify(s.Center),
+		s.Background(s.Transparent), s.TextColor(Muted),
+		hover,
+		ui.Animate(&ui.Transition{Animation: MotionFast, Colors: true}),
+	).OnClick(onClick).Children(func() {
+		ui.Icon(icon).Style(s.FontSize(IconPx(16)))
 	})
 }
 
-func Button(c *ui.Context, label string, onClick func()) ui.Element {
-	return labelButton(c, label, false, onClick)
+func Button[V ui.StringValue](label V, onClick func()) ui.Element {
+	return labelButton(label, false, onClick)
 }
 
-func Primary(c *ui.Context, label string, onClick func()) ui.Element {
-	return labelButton(c, label, true, onClick)
+func Primary[V ui.StringValue](label V, onClick func()) ui.Element {
+	return labelButton(label, true, onClick)
 }
 
-func Danger(c *ui.Context, label string, onClick func()) ui.Element {
-	el := ui.ButtonBase(c).Height(ControlH()).Padding(0, 12).Radius(RadiusS).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).OnClick(onClick).Label(label)
-	bg := RedSoft
-	if el.Pressed() {
-		bg = Press
-	} else if el.Hovered() || el.FocusVisible() {
-		bg = Hover
-	}
-	return ControlMotion(el).Background(el.AnimateColor("bg", bg, MotionFast)).Children(func() { Label(c, label, Strong).TextColor(Red).SingleLine().Shrink(0) })
-}
-
-func labelButton(c *ui.Context, label string, primary bool, onClick func()) ui.Element {
-	el := buttonFace(c, ui.ButtonBase(c), primary, false).Shrink(0).Justify(ui.Center).Label(label).OnClick(onClick)
-	return el.Children(func() {
-		style := Body
-		if primary {
-			style = Strong
-		}
-		Label(c, label, style).SingleLine().Shrink(0).ContentTransition(ValueMotion)
+func Danger[V ui.StringValue](label V, onClick func()) ui.Element {
+	return ControlMotion(ui.ButtonBase()).Style(
+		s.Height(ControlH()), s.Padding(0, 12), s.Radius(RadiusS), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center),
+		s.Background(RedSoft),
+		s.Hover(s.Background(Hover)),
+		s.FocusVisible(s.Background(Hover)),
+		s.Pressed(s.Background(Press)),
+	).OnClick(onClick).Label(label).Children(func() {
+		Label(label, Strong).Style(s.TextColor(Red), s.SingleLine(true), s.NoShrink(true))
 	})
 }
 
-func TextButton(c *ui.Context, label string, onClick func()) ui.Element {
-	el := ui.ButtonBase(c).Shrink(0).Height(TabH()).Padding(0, 8).Radius(RadiusS).OnClick(onClick)
-	color := Muted
-	if el.Hovered() || el.Pressed() {
-		color = AccentText
+func labelButton[V ui.StringValue](label V, primary bool, onClick func()) ui.Element {
+	st := Body
+	if primary {
+		st = Strong
 	}
-	return ControlMotion(el).Children(func() {
-		Label(c, label, Body).TextColor(el.AnimateColor("fg", color, MotionFast)).SingleLine().ContentTransition(ValueMotion)
+	return buttonFace(ui.ButtonBase(), primary, false).Style(s.NoShrink(true), s.Justify(s.Center)).Label(label).OnClick(onClick).Children(func() {
+		Label(label, st).Style(s.SingleLine(true), s.NoShrink(true)).ContentTransition(ValueMotion)
 	})
 }
 
-func BackButton(c *ui.Context, label string, onClick func()) ui.Element {
-	el := ui.ButtonBase(c).Shrink(0).Height(ControlH()).Padding(0, 8).Gap(8).Radius(RadiusS).AlignItems(ui.Center).Label(label).OnClick(onClick)
-	color, background := Text, ui.Transparent
-	if el.Hovered() || el.Pressed() {
-		color, background = Text, Hover
-	}
-	el.Background(el.AnimateColor("bg", background, hoverAnim))
-	return ControlMotion(el).Children(func() {
-		ui.Icon(c, ArrowLeft).FontSize(IconPx(16)).TextColor(color)
-		Label(c, label, Body).TextColor(color).SingleLine()
+func TextButton[V ui.StringValue](label V, onClick func()) ui.Element {
+	return ControlMotion(ui.ButtonBase()).Style(
+		s.NoShrink(true), s.Height(TabH()), s.Padding(0, 8), s.Radius(RadiusS),
+		s.TextColor(Muted),
+		s.Hover(s.TextColor(AccentText)),
+		s.Pressed(s.TextColor(AccentText)),
+	).OnClick(onClick).Children(func() {
+		Label(label, Body).Style(s.SingleLine(true)).ContentTransition(ValueMotion)
 	})
 }
 
-func Ghost(c *ui.Context, label string, onClick func()) ui.Element {
-	el := ui.ButtonBase(c).Shrink(0).Height(ControlH()).Padding(0, 8).Radius(RadiusS).OnClick(onClick).Label(label)
-	background := ui.Transparent
-	if el.Hovered() || el.Pressed() {
-		background = Hover
-	}
-	el.Background(el.AnimateColor("bg", background, MotionFast))
-	return ControlMotion(el).Children(func() {
-		Label(c, label, Body).SingleLine().Shrink(0).ContentTransition(ValueMotion)
+func BackButton[V ui.StringValue](label V, onClick func()) ui.Element {
+	return ControlMotion(ui.ButtonBase()).Style(
+		s.NoShrink(true), s.Height(ControlH()), s.Padding(0, 8), s.Gap(8), s.Radius(RadiusS), s.Align(s.Center),
+		s.Background(s.Transparent), s.TextColor(Text),
+		s.Hover(s.Background(Hover)),
+		s.Pressed(s.Background(Hover)),
+	).Label(label).OnClick(onClick).Children(func() {
+		ui.Icon(ArrowLeft).Style(s.FontSize(IconPx(16)), s.TextColor(Text))
+		Label(label, Body).Style(s.TextColor(Text), s.SingleLine(true))
 	})
 }
 
-func IconLabel(c *ui.Context, icon *ui.SVG, label string, onClick func()) ui.Element {
-	el := buttonFace(c, ui.ButtonBase(c), false, false).Shrink(0).OnClick(onClick).Label(label)
-	return el.Children(func() { ui.Icon(c, icon).FontSize(IconPx(16)); Label(c, label, Body) })
+func Ghost[V ui.StringValue](label V, onClick func()) ui.Element {
+	return ControlMotion(ui.ButtonBase()).Style(
+		s.NoShrink(true), s.Height(ControlH()), s.Padding(0, 8), s.Radius(RadiusS),
+		s.Background(s.Transparent),
+		s.Hover(s.Background(Hover)),
+		s.Pressed(s.Background(Hover)),
+	).OnClick(onClick).Label(label).Children(func() {
+		Label(label, Body).Style(s.SingleLine(true), s.NoShrink(true)).ContentTransition(ValueMotion)
+	})
 }
 
-func HeroButton(c *ui.Context, label string, onClick func()) ui.Element {
-	el := ui.ButtonBase(c).Shrink(0).Height(H(40, Strong)).Padding(0, 12).Gap(8).Radius(RadiusM).TextColor(AccentInk).OnClick(onClick)
-	background := Accent
-	if el.Hovered() {
-		background = AccentHi
+func IconLabel[V ui.StringValue](icon *ui.SVG, label V, onClick func()) ui.Element {
+	return buttonFace(ui.ButtonBase(), false, false).Style(s.NoShrink(true)).OnClick(onClick).Label(label).Children(func() {
+		ui.Icon(icon).Style(s.FontSize(IconPx(16)))
+		Label(label, Body)
+	})
+}
+
+func HeroButton[V ui.StringValue](label V, onClick func()) ui.Element {
+	return ControlMotion(ui.ButtonBase()).Style(
+		s.NoShrink(true), s.Height(H(40, Strong)), s.Padding(0, 12), s.Gap(8), s.Radius(RadiusM), s.TextColor(AccentInk),
+		s.Background(Accent),
+		s.Hover(s.Background(AccentHi)),
+	).OnClick(onClick).Label(label)
+}
+
+func SelectTrigger[B ui.BoolValue](el ui.Element, open B) ui.Element {
+	return buttonFace(el, false, open)
+}
+
+func MenuButton[B ui.BoolValue](el ui.Element, label string, open B) ui.Element {
+	return menuButton(el, label, false, open)
+}
+
+func PrimaryMenuButton[B ui.BoolValue](el ui.Element, label string, open B) ui.Element {
+	return menuButton(el, label, true, open)
+}
+
+func menuButton[B ui.BoolValue](el ui.Element, label string, primary bool, open B) ui.Element {
+	st := Body
+	if primary {
+		st = Strong
 	}
-	return ControlMotion(el).Background(el.AnimateColor("bg", background, MotionFast)).Label(label)
-}
-
-func SelectTrigger(c *ui.Context, el ui.Element, open bool) ui.Element {
-	return buttonFace(c, el, false, open)
-}
-
-func MenuButton(c *ui.Context, el ui.Element, label string, open bool) ui.Element {
-	return menuButton(c, el, label, false, open)
-}
-
-func PrimaryMenuButton(c *ui.Context, el ui.Element, label string, open bool) ui.Element {
-	return menuButton(c, el, label, true, open)
-}
-
-func menuButton(c *ui.Context, el ui.Element, label string, primary, open bool) ui.Element {
-	el = buttonFace(c, el, primary, open).Shrink(0)
-	return el.Role(ui.RoleMenuButton).Label(label).Value("").Children(func() {
-		style := Body
-		if primary {
-			style = Strong
-		}
-		Label(c, label, style).SingleLine().Shrink(0).ContentTransition(ValueMotion)
+	return buttonFace(el, primary, open).Style(s.NoShrink(true)).Role(ui.RoleMenuButton).Label(label).Value("").Children(func() {
+		Label(label, st).Style(s.SingleLine(true), s.NoShrink(true)).ContentTransition(ValueMotion)
 	})
 }
 
@@ -165,92 +188,90 @@ const (
 	LaunchDanger
 )
 
-func LaunchButton(c *ui.Context, face LaunchFace, icon *ui.SVG, label string, onClick func()) ui.Element {
-	el := ui.ButtonBase(c).Width(W(160)).Height(H(40, Strong)).Shrink(0).Padding(0, 12).Gap(8).Radius(RadiusM).Center().OnClick(onClick).Label(label)
-	bg, ink := Accent, AccentInk
-	switch face {
-	case LaunchSecondary:
-		bg, ink = Surface, Text
-		el.Border(1, LineColor)
-	case LaunchDanger:
-		bg, ink = RedSoft, Red
-	}
-	if el.Pressed() {
-		bg = Press
-	} else if el.Hovered() || el.FocusVisible() {
-		if face == LaunchPrimary {
-			bg = AccentHi
-		} else {
-			bg = Hover
-		}
-	}
-	return el.Background(el.AnimateColor("launch-bg", bg, MotionFast)).Children(func() {
-		ui.Icon(c, icon).FontSize(IconPx(16)).TextColor(ink).ContentTransition(ImageMotion)
-		Label(c, label, Strong).SingleLine().Shrink(0).TextColor(ink).ContentTransition(ValueMotion)
-	})
-}
-
-func QuickAction(c *ui.Context, running bool, label string, onClick func()) ui.Element {
-	el := ui.ButtonBase(c).Size(28, 28).Shrink(0).Radius(RadiusFull).Center().Label(label).Tooltip(label).OnClick(onClick)
-	bg, ink, icon := AccentSoft, AccentText, Play
-	if running {
-		bg, ink, icon = RedSoft, Red, Stop
-	}
-	if el.Pressed() {
-		bg = Press
-	} else if el.Hovered() || el.FocusVisible() {
-		bg = Hover
-	}
-	return ControlMotion(el).Background(el.AnimateColor("bg", bg, MotionFast)).Children(func() { ui.Icon(c, icon).FontSize(IconPx(12)).TextColor(ink) })
-}
-
-func ActionButton(c *ui.Context, face LaunchFace, icon *ui.SVG, label string, click func()) ui.Element {
-	el := ui.ButtonBase(c).Height(ControlH()).Shrink(0).Padding(0, 12).Gap(8).Radius(RadiusS).AlignItems(ui.Center).Justify(ui.Center).OnClick(click).Label(label)
-	bg, ink := Surface, Text
+func faceLook(face LaunchFace) (bg, hoverBg, ink s.Color, border s.Attr) {
 	switch face {
 	case LaunchPrimary:
-		bg, ink = Accent, AccentInk
+		return Accent, AccentHi, AccentInk, s.Attr{}
 	case LaunchDanger:
-		bg, ink = RedSoft, Red
+		return RedSoft, Hover, Red, s.Attr{}
 	default:
-		el.Border(1, LineColor)
+		return Surface, Hover, Text, s.Of(s.BorderWidth(1), s.BorderColor(LineColor))
 	}
-	if el.Hovered() || el.FocusVisible() {
-		if face == LaunchPrimary {
-			bg = AccentHi
-		} else {
-			bg = Hover
-		}
-	}
-	if el.Pressed() {
-		bg = Press
-	}
-	return ControlMotion(el).Background(el.AnimateColor("bg", bg, MotionFast)).Children(func() {
-		ui.Icon(c, icon).FontSize(IconPx(16)).TextColor(ink)
-		Label(c, label, Strong).TextColor(ink).SingleLine().Shrink(0)
+}
+
+func LaunchButton[V ui.StringValue](face LaunchFace, icon *ui.SVG, label V, onClick func()) ui.Element {
+	bg, hoverBg, ink, border := faceLook(face)
+	return ui.ButtonBase().Style(
+		s.Width(W(160)), s.Height(H(40, Strong)), s.NoShrink(true), s.Padding(0, 12), s.Gap(8), s.Radius(RadiusM), s.Align(s.Center), s.Justify(s.Center),
+		border,
+		s.Background(bg),
+		s.Hover(s.Background(hoverBg)),
+		s.FocusVisible(s.Background(hoverBg)),
+		s.Pressed(s.Background(Press)),
+		ui.Animate(&ui.Transition{Animation: MotionFast, Colors: true}),
+	).OnClick(onClick).Label(label).Children(func() {
+		ui.Icon(icon).Style(s.FontSize(IconPx(16)), s.TextColor(ink)).ContentTransition(ImageMotion)
+		Label(label, Strong).Style(s.SingleLine(true), s.NoShrink(true), s.TextColor(ink)).ContentTransition(ValueMotion)
 	})
 }
 
-func buttonFace(c *ui.Context, el ui.Element, primary, active bool) ui.Element {
-	t := c.Theme()
-	base, hover, pressed, ink, border := t.Surface, t.SurfaceHover, t.SurfacePressed, t.Text, t.Border
-	if primary {
-		base, hover, pressed, ink, border = t.Accent, t.AccentHover, t.AccentPressed, t.AccentText, ui.Transparent
-	}
-	el.Height(ControlH()).Padding(0, 12).Gap(8).Radius(RadiusS).
-		FontSize(t.FontSize).AlignItems(ui.Center).TextColor(ink)
-	if border.A > 0 {
-		el.Border(1, border)
-	} else {
-		el.Border(0, ui.Transparent)
-	}
-	if !el.IsDisabled() {
-		switch {
-		case el.Pressed() || active:
-			base = pressed
-		case el.Hovered():
-			base = hover
+func QuickAction[B ui.BoolValue, V ui.StringValue](running B, label V, onClick func()) ui.Element {
+	return ControlMotion(ui.ButtonBase()).Style(
+		s.Size(28, 28), s.NoShrink(true), s.Radius(RadiusFull), s.Align(s.Center), s.Justify(s.Center),
+		s.Background(AccentSoft), s.TextColor(AccentText),
+		whenCond(running, s.Background(RedSoft), s.TextColor(Red)),
+		s.Hover(s.Background(Hover)),
+		s.FocusVisible(s.Background(Hover)),
+		s.Pressed(s.Background(Press)),
+	).Label(label).Tooltip(label).OnClick(onClick).Children(func() {
+		get, reactive := boolReader(running)
+		if reactive {
+			ui.Icon(func() *ui.SVG {
+				if get() {
+					return Stop
+				}
+				return Play
+			}).Style(s.FontSize(IconPx(12)))
+			return
 		}
+		icon := Play
+		if get() {
+			icon = Stop
+		}
+		ui.Icon(icon).Style(s.FontSize(IconPx(12)))
+	})
+}
+
+func ActionButton[V ui.StringValue](face LaunchFace, icon *ui.SVG, label V, click func()) ui.Element {
+	bg, hoverBg, ink, border := faceLook(face)
+	return ControlMotion(ui.ButtonBase()).Style(
+		s.Height(ControlH()), s.NoShrink(true), s.Padding(0, 12), s.Gap(8), s.Radius(RadiusS), s.Align(s.Center), s.Justify(s.Center),
+		border,
+		s.Background(bg),
+		s.Hover(s.Background(hoverBg)),
+		s.FocusVisible(s.Background(hoverBg)),
+		s.Pressed(s.Background(Press)),
+	).OnClick(click).Label(label).Children(func() {
+		ui.Icon(icon).Style(s.FontSize(IconPx(16)), s.TextColor(ink))
+		Label(label, Strong).Style(s.TextColor(ink), s.SingleLine(true), s.NoShrink(true))
+	})
+}
+
+func buttonFace[B ui.BoolValue](el ui.Element, primary bool, active B) ui.Element {
+	base, hover, pressed, ink := s.Palette.Surface, s.Palette.SurfaceHover, s.Palette.SurfacePressed, s.Palette.Text
+	border := s.Of(s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+	if primary {
+		base, hover, pressed, ink = s.Palette.Accent, s.Palette.AccentHover, s.Palette.AccentPressed, s.Palette.AccentText
+		border = s.Of(s.BorderWidth(0), s.BorderColor(s.Transparent))
 	}
-	return ControlMotion(el).Background(el.AnimateColor("bg", base, MotionFast))
+	return ControlMotion(el).Style(
+		s.Height(ControlH()), s.Padding(0, 12), s.Gap(8), s.Radius(RadiusS),
+		s.FontSize(FontPx(Body)), s.Align(s.Center), s.TextColor(ink),
+		border,
+		s.Background(base),
+		s.Hover(s.Background(hover)),
+		s.Pressed(s.Background(pressed)),
+		whenCond(active, s.Background(pressed)),
+		s.Disabled(s.Background(base)),
+	)
 }

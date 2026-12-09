@@ -1,30 +1,43 @@
 package kit
 
-import "github.com/egoist/mygo/ui"
+import (
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
 
-func Inset(c *ui.Context, el ui.Element) ui.Element {
-	return el.Radius(RadiusM).Background(InsetColor).Clip()
+var (
+	rowSelectedStyle = s.Of(
+		s.Background(AccentSoft),
+		s.Hover(s.Background(AccentSoft)),
+		s.FocusVisible(s.Background(AccentSoft)),
+		s.Pressed(s.Background(AccentSoft)),
+	)
+	listRowHoverStyle = s.Of(
+		s.Background(s.Transparent),
+		s.Hover(s.Background(Hover)),
+		s.FocusVisible(s.Background(Hover)),
+		s.Pressed(s.Background(Press)),
+		ui.Animate(&ui.Transition{Animation: MotionFast, Position: true, Colors: true}),
+	)
+)
+
+func Inset(el ui.Element) ui.Element {
+	return el.Style(s.Radius(RadiusM), s.Background(InsetColor), s.Overflow(s.Clip))
 }
 
-func Floating(c *ui.Context, el ui.Element) ui.Element {
-	return Card(c, el).Shadow(0, 4, 14, 0, Shadow)
+func Floating(el ui.Element) ui.Element {
+	return Card(el).Style(s.Shadow(s.BoxShadow{X: 0, Y: 4, Blur: 14, Spread: 0, Color: Shadow}))
 }
 
-func RowButton(c *ui.Context, label string, selected bool, onClick func()) ui.Element {
-	el := ui.ButtonBase(c).FillWidth().Radius(RadiusS).AlignItems(ui.Center).Justify(ui.Start).OnClick(onClick)
-	el.Label(label)
-	background := ui.Transparent
-	if selected {
-		background = AccentSoft
-	} else if el.Pressed() {
-		background = Press
-	} else if el.Hovered() || el.FocusVisible() {
-		background = Hover
-	}
-	return LayoutMotion(el).Background(el.AnimateColor("bg", background, MotionFast))
+func RowButton[V ui.StringValue, B ui.BoolValue](label V, selected B, onClick func()) ui.Element {
+	el := ui.ButtonBase().Style(
+		s.Width(s.Fill), s.Radius(RadiusS), s.Align(s.Center), s.Justify(s.Start),
+		listRowHoverStyle, whenCond(selected, rowSelectedStyle),
+	).OnClick(onClick).Label(label)
+	return el
 }
 
-func IconBadge(c *ui.Context, icon *ui.SVG, size float32, colors ...ui.Color) ui.Element {
+func IconBadge(icon *ui.SVG, size float32, colors ...s.Color) ui.Element {
 	radius, fontSize := RadiusS, float32(16)
 	if size > 32 {
 		radius, fontSize = RadiusM, 20
@@ -33,76 +46,70 @@ func IconBadge(c *ui.Context, icon *ui.SVG, size float32, colors ...ui.Color) ui
 	if len(colors) > 0 {
 		color = colors[0]
 	}
-	return ui.Box(c).Size(size, size).Shrink(0).Radius(radius).Center().Background(InsetColor).Children(func() {
-		ui.Icon(c, icon).FontSize(IconPx(fontSize)).TextColor(color)
+	return ui.Box().Style(s.Width(size), s.Height(size), s.NoShrink(true), s.Radius(radius), s.Align(s.Center), s.Justify(s.Center), s.Background(InsetColor)).Children(func() {
+		ui.Icon(icon).Style(s.FontSize(IconPx(fontSize)), s.TextColor(color))
 	})
 }
 
-func Thumb(c *ui.Context, label string, size float32, onClick func()) ui.Element {
-	el := ui.ButtonBase(c).Size(size, size).Shrink(0).Radius(RadiusM).Clip().OnClick(onClick).Label(label)
-	return LayoutMotion(CardMotion(el))
+func Thumb[V ui.StringValue](label V, size float32, onClick func()) ui.Element {
+	el := ui.ButtonBase().Style(s.Width(size), s.Height(size), s.NoShrink(true), s.Radius(RadiusM), s.Overflow(s.Clip)).OnClick(onClick).Label(label)
+	return CardMotion(el)
 }
 
 // StatBlock is the compact, icon-free statistic used by the instance overview.
 // It intentionally has no fixed height: the token padding and text line heights
 // determine the block size while keeping all four blocks aligned.
-func StatBlock(c *ui.Context, label, value string, onClick func()) ui.Element {
-	el := ui.ButtonBase(c).Column().AlignItems(ui.Start).Grow(1).Basis(W(80)).MinWidth(W(80)).Shrink(0).Padding(12).Gap(4).Radius(RadiusM).
-		Background(InsetColor).OnClick(onClick).Label(label)
-	if el.Hovered() || el.FocusVisible() {
-		el.Background(Hover)
-	}
+func StatBlock[L, V ui.StringValue](label L, value V, onClick func()) ui.Element {
+	el := ui.ButtonBase().Style(
+		s.Direction(s.Vertical), s.Align(s.Start), s.Grow(1), s.Basis(W(80)), s.MinWidth(W(80)), s.NoShrink(true),
+		s.Padding(12), s.Gap(4), s.Radius(RadiusM), s.Background(InsetColor),
+		s.Hover(s.Background(Hover)), s.FocusVisible(s.Background(Hover)),
+	).OnClick(onClick).Label(label)
 	return LayoutMotion(el).Children(func() {
-		Line(c, label, Caption)
-		Line(c, value, Strong).TextColor(Text).ContentTransition(NumberMotion)
+		Line(label, Caption)
+		Line(value, Strong).Style(s.TextColor(Text)).ContentTransition(NumberMotion)
 	})
 }
 
-func Property(c *ui.Context, label, value string) ui.Element {
-	return ui.Row(c).FillWidth().Height(ControlH()).Gap(12).AlignItems(ui.Center).Children(func() {
-		Line(c, label, Caption).Width(W(72)).Shrink(0)
-		Line(c, MiddleEllipsis(value, 48), Body).Grow(1).Basis(0).MinWidth(0).Selectable().Tooltip(value)
+func Property[L, V ui.StringValue](label L, value V) ui.Element {
+	return ui.Row().Style(s.Width(s.Fill), scaledHeight(32, Body), s.Gap(12), s.Align(s.Center)).Children(func() {
+		Line(label, Caption).Style(s.Width(W(72)), s.NoShrink(true))
+		Label(func() string { return MiddleEllipsis(readString(value), 48) }, Body).Style(s.Grow(1), s.Basis(0), s.MinWidth(0)).Selectable().Tooltip(value)
 	})
 }
 
-func EmptyState(c *ui.Context, icon *ui.SVG, title, hint string, actions func()) ui.Element {
-	return PresenceMotion(ui.Column(c.Key(motionStateKey("empty"))).Grow(1).FillWidth().AlignItems(ui.Center).Justify(ui.Center)).Children(func() {
+func EmptyState(icon *ui.SVG, title, hint string, actions func()) ui.Element {
+	return PresenceMotion(ui.Column().Key(motionStateKey("empty")).Style(s.Grow(1), s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center))).Children(func() {
 		if icon != nil {
-			IconBadge(c, icon, 40).Margin(0, 0, 12, 0)
+			IconBadge(icon, 40).Style(s.Margin(0, 0, 12, 0))
 		}
-		Label(c, title, Strong)
+		Label(title, Strong)
 		if hint != "" {
-			Label(c, hint, Caption).Margin(4, 0, 0, 0).MaxWidth(W(320)).Wrap().TextAlign(ui.Center)
+			Label(hint, Caption).Style(s.Margin(4, 0, 0, 0), s.MaxWidth(W(320)), s.Wrap(true), s.TextAlign(s.Center))
 		}
 		if actions != nil {
-			ui.Row(c).Margin(16, 0, 0, 0).Gap(8).Children(actions)
+			ui.Row().Style(s.Margin(16, 0, 0, 0), s.Gap(8)).Children(actions)
 		}
 	})
 }
 
-func Loading(c *ui.Context) ui.Element {
-	return PresenceMotion(ui.Box(c.Key(motionStateKey("loading"))).Grow(1).FillWidth().Center()).Children(func() { ui.Spinner(c).Size(16, 16) })
+func Loading() ui.Element {
+	return PresenceMotion(ui.Box().Key(motionStateKey("loading")).Style(s.Grow(1), s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center))).Children(func() { ui.Spinner().Style(s.Width(16), s.Height(16)) })
 }
 
-func LogLevel(c *ui.Context, level string, color ui.Color) ui.Element {
-	return Line(c, level, Mono).FontWeight(weight(Strong)).TextColor(color)
+func LogLevel(level string, color s.Color) ui.Element {
+	return Line(level, Mono).Style(s.FontWeight(s.Weight(weight(Strong))), s.TextColor(color))
 }
 
-func ListRowBackground(c *ui.Context, el ui.Element, selected bool) ui.Element {
-	target := ui.Transparent
-	if selected {
-		target = AccentSoft
-	} else if el.Pressed() {
-		target = Press
-	} else if el.Hovered() || el.FocusVisible() {
-		target = Hover
-	}
-	return el.Background(el.AnimateColor("row-bg", target, hoverAnim))
+func ListRowBackground[B ui.BoolValue](el ui.Element, selected B) ui.Element {
+	return el.Style(listRowHoverStyle, whenCond(selected, rowSelectedStyle))
 }
 
-func StatusDot(c *ui.Context, color ui.Color) ui.Element {
-	el := ui.Box(c).Size(8, 8).Radius(RadiusFull)
-	return el.Background(el.AnimateColor("status", color, MotionFast))
+func StatusDot(color s.Color) ui.Element {
+	return ui.Box().Style(
+		s.Width(8), s.Height(8), s.Radius(RadiusFull), s.Background(color),
+		ui.Animate(&ui.Transition{Animation: MotionFast, Colors: true}),
+	)
 }
 
 func MetaLine(parts ...string) string {

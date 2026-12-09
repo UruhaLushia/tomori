@@ -1,6 +1,9 @@
 package kit
 
-import "github.com/egoist/mygo/ui"
+import (
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
 
 const ScrollbarGutter = 0
 
@@ -22,209 +25,239 @@ const (
 	S24 = 24
 	S32 = 32
 
-	PagePad = S16 // Deprecated: use Pad(c) for page geometry.
+	PagePad = S16 // Deprecated: use Pad() for page geometry.
 )
 
-func Compact(c *ui.Context) bool {
-	w, h := c.Size()
-	return w < 860 || h < 620
+func Compact() bool {
+	sz := ui.Current().Size().Get()
+	return sz.Width < 860 || sz.Height < 620
 }
 
 // CompactWidth keeps horizontal responsive layouts stable while a window is
 // being resized vertically.
-func CompactWidth(c *ui.Context) bool {
-	w, _ := c.Size()
-	return w < 860
+func CompactWidth() bool {
+	return ui.Current().Size().Get().Width < 860
 }
 
 // Page spacing stays fixed when responsive content changes at a breakpoint.
-func Pad(c *ui.Context) float32 { return S16 }
+func Pad() float32 { return S16 }
 
-func Gap(c *ui.Context) float32 { return Pad(c) }
+func Gap() float32 { return Pad() }
 
-func ColGap(c *ui.Context) float32 { return S16 }
+func ColGap() float32 { return S16 }
 
-func Page(c *ui.Context, build func()) ui.Element {
-	pad := Pad(c)
-	return ui.Column(c).Fill().MinWidth(0).MinHeight(0).Padding(pad, pad, 0, pad).Gap(Gap(c)).Children(build)
+func Page(build func()) ui.Element {
+	pad := Pad()
+	return ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0), s.Padding(pad, pad, 0, pad), s.Gap(Gap())).Children(build)
 }
 
-func PageScroll(c *ui.Context, build func()) ui.Element {
-	pad := Pad(c)
-	return ui.Scroll(c).Scrollbars(false).Grow(1).FillWidth().Children(func() {
-		ui.Column(c).FillWidth().Shrink(0).Gap(Gap(c)).Padding(pad, pad, pad, pad).Children(build)
+func PageScroll(build func()) ui.Element {
+	pad := Pad()
+	return ui.ScrollView().Scrollbars(false).Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.NoShrink(true), s.Gap(Gap()), s.Padding(pad, pad, pad, pad)).Children(build)
 	})
 }
 
-func PageHost(c *ui.Context, title string, scroll bool, build func()) ui.Element {
+func PageHost(title string, scroll bool, build func()) ui.Element {
 	if scroll {
-		return PageScroll(c, func() {
+		return PageScroll(func() {
 			if title != "" {
-				PageTitle(c, title, "", nil)
+				PageTitle(title, "", nil)
 			}
 			build()
 		})
 	}
-	return Page(c, build)
+	return Page(build)
 }
 
-func PageTitle(c *ui.Context, title, meta string, trailing func()) ui.Element {
-	return ui.Row(c).FillWidth().Height(H(40, Heading)).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
-		Label(c, title, Heading)
+func PageTitle(title, meta string, trailing func()) ui.Element {
+	return ui.Row().Style(s.Width(s.Fill), s.Height(H(40, Heading)), s.Gap(8), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+		Label(title, Heading)
 		if meta != "" {
-			Label(c, meta, Caption)
+			Label(meta, Caption)
 		}
-		ui.Box(c).Grow(1).MinWidth(0)
+		ui.Box().Style(s.Grow(1), s.MinWidth(0))
 		if trailing != nil {
 			trailing()
 		}
 	})
 }
 
-func Section(c *ui.Context, title string, trailing func()) ui.Element {
-	return ui.Row(c).FillWidth().Height(H(24, Caption)).AlignItems(ui.Center).Children(func() {
-		Label(c, title, SectionText).Grow(1)
+func Section(title string, trailing func()) ui.Element {
+	return ui.Row().Style(s.Width(s.Fill), s.Height(H(24, Caption)), s.Align(s.Center)).Children(func() {
+		Label(title, SectionText).Style(s.Grow(1))
 		if trailing != nil {
 			trailing()
 		}
 	})
 }
 
-func Toolbar(c *ui.Context, build func()) ui.Element {
-	return ui.Row(c).FillWidth().Wrap().Gap(8).AlignItems(ui.Center).Shrink(0).Children(build)
+func Toolbar(build func()) ui.Element {
+	return ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(8), s.Align(s.Center), s.NoShrink(true)).Children(build)
 }
 
-func SearchField(c *ui.Context, query *string, label string, loading ...bool) ui.Element {
-	el := SearchInput(c, query, label, loading...).Shrink(0)
-	width := ui.Local(el, "search-field-width", func() float32 { return 240 })
-	if taken := el.LayoutBounds().W; taken > 0 {
-		rowWidth, _ := c.Size()
-		free := rowWidth - taken
-		if *width == 240 && free < 0 {
-			*width = 160
-		} else if *width == 160 && free >= 80 {
-			*width = 240
+func SearchField(query *ui.Signal[string], label string, loading ...any) *ui.TextInputElement {
+	winSize := ui.Current().Size()
+	el := SearchInput(query, label, loading...)
+	elSize := el.Size()
+	width := ui.NewSignal[float32](240)
+	ui.Watch(func() float32 {
+		taken := elSize.Get().Width
+		if taken <= 0 {
+			return width.Peek()
 		}
-	}
-	return el.Width(*width)
+		free := winSize.Get().Width - taken
+		cur := width.Peek()
+		if cur == 240 && free < 0 {
+			return 160
+		}
+		if cur == 160 && free >= 80 {
+			return 240
+		}
+		return cur
+	}, func(w, _ float32) {
+		width.Set(w)
+	})
+	el.Style(s.NoShrink(true), s.Width(width))
+	return el
 }
 
-func Group(c *ui.Context, title string, fn func()) ui.Element {
-	return FormGroup(c, title, nil, fn)
+func Group(title string, fn func()) ui.Element {
+	return FormGroup(title, nil, fn)
 }
 
-func Card(c *ui.Context, el ui.Element) ui.Element {
-	return LayoutMotion(el.FillWidth().Radius(RadiusL).Background(Surface).Border(1, LineSoft))
+func Card(el ui.Element) ui.Element {
+	return LayoutMotion(el.Style(s.Width(s.Fill), s.Radius(RadiusL), s.Background(Surface), s.BorderWidth(1), s.BorderColor(LineSoft)))
 }
 
-func SettingRow(c *ui.Context, label, hint string, control func()) ui.Element {
-	row := LayoutMotion(ui.Row(c.Key(settingMotionKey(label))).FillWidth().MinHeight(H(52, Body, Caption)).Padding(8, 0).Gap(16).AlignItems(ui.Center))
+func SettingRow[S ui.StringValue](label string, hint S, control func()) ui.Element {
+	row := LayoutMotion(ui.Row().Key(settingMotionKey(label)).Style(s.Width(s.Fill), s.MinHeight(H(52, Body, Caption)), s.Padding(8, 0), s.Gap(16), s.Align(s.Center)))
 	return row.Children(func() {
-		ui.Column(c).Grow(1).Basis(0).MinWidth(W(120)).Children(func() {
-			Line(c, label, Body)
-			if hint != "" {
-				Label(c, hint, Caption).MaxLines(2).Wrap()
-			}
+		ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(W(120))).Children(func() {
+			Line(label, Body)
+			ui.Show(func() bool { return readString(hint) != "" }, func() {
+				Label(hint, Caption).Style(s.MaxLines(2), s.NoWrap(false))
+			})
 		})
-		ui.Row(c).Shrink(0).MaxWidthPercent(70).Wrap().Gap(8).AlignItems(ui.Center).Justify(ui.End).Children(control)
+		ui.Row().Style(s.NoShrink(true), s.MaxWidth(s.Percent(70)), s.Wrap(true), s.Gap(8), s.Align(s.Center), s.Justify(s.End)).Children(control)
 	})
 }
 
-type headerFit struct {
-	title, tabs, actions ui.Handle
-	titleW, tabsW, actW  float32
-	locale               string
-	inline               bool
-}
-
-func PageHeader(c *ui.Context, title, count string, tabs, actions func()) ui.Element {
-	fit := ui.Local(ui.Box(c).Absolute().Size(0, 0).PassThrough(), "page-header-fit", func() headerFit { return headerFit{inline: true} })
-	locale := c.Locale()
-	if fit.locale != "" && fit.locale != locale {
-		fit.titleW, fit.tabsW, fit.actW = 0, 0, 0
-		fit.inline = true
-	}
-	fit.locale = locale
-	for _, part := range []struct {
-		handle *ui.Handle
-		width  *float32
-	}{{&fit.title, &fit.titleW}, {&fit.tabs, &fit.tabsW}, {&fit.actions, &fit.actW}} {
-		if w := part.handle.Bounds(c).W; w > 0 {
-			*part.width = max(*part.width, w)
-		}
-	}
-	width, _ := c.Size()
-	if fit.tabsW > 0 {
-		fit.inline = fit.tabsW <= width-fit.titleW-fit.actW-16
-	}
-	return ui.Column(c).FillWidth().Shrink(0).Children(func() {
-		ui.Row(c).FillWidth().Height(H(40, Heading)).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Row(c).Gap(8).Shrink(0).AlignItems(ui.Center).Bind(&fit.title).Children(func() {
-				if title != "" {
-					Label(c, title, Heading).Shrink(0)
-				}
-				if count != "" {
-					Label(c, count, Caption).Shrink(0)
+func PageHeader[C ui.StringValue](title string, count C, tabs, actions func()) ui.Element {
+	var titleEl, actionsEl ui.Element
+	if tabs == nil {
+		return ui.Column().Style(s.Width(s.Fill), s.NoShrink(true)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Height(H(40, Heading)), s.Gap(8), s.Align(s.Center)).Children(func() {
+				ui.Row().Style(s.Gap(8), s.NoShrink(true), s.Align(s.Center)).Ref(&titleEl).Children(func() {
+					if title != "" {
+						Label(title, Heading).Style(s.NoShrink(true))
+					}
+					ui.Show(func() bool { return readString(count) != "" }, func() {
+						Label(count, Caption).Style(s.NoShrink(true))
+					})
+				})
+				ui.Spacer()
+				if actions != nil {
+					ui.Row().Style(s.Gap(8), s.NoShrink(true), s.Align(s.Center)).Ref(&actionsEl).Children(actions)
 				}
 			})
-			if tabs != nil && fit.inline {
-				ui.Row(c).Shrink(0).Bind(&fit.tabs).Children(tabs)
-			}
-			ui.Spacer(c)
+		})
+	}
+
+	winSize := ui.Current().Size()
+	inline := ui.NewSignal(true)
+	tabsW := ui.NewSignal[float32](0)
+	var titleSize, actSize ui.Reader[ui.Size]
+
+	col := ui.Column().Style(s.Width(s.Fill), s.NoShrink(true)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Height(H(40, Heading)), s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Row().Style(s.Gap(8), s.NoShrink(true), s.Align(s.Center)).Ref(&titleEl).Children(func() {
+				if title != "" {
+					Label(title, Heading).Style(s.NoShrink(true))
+				}
+				ui.Show(func() bool { return readString(count) != "" }, func() {
+					Label(count, Caption).Style(s.NoShrink(true))
+				})
+			})
+			titleSize = titleEl.Size()
+			ui.Show(inline, func() {
+				tabsEl := ui.Row().Style(s.NoShrink(true)).Children(tabs)
+				sz := tabsEl.Size()
+				ui.Watch(func() float32 { return sz.Get().Width }, func(w, _ float32) {
+					if w > 0 {
+						tabsW.Set(w)
+					}
+				})
+			})
+			ui.Spacer()
 			if actions != nil {
-				ui.Row(c).Gap(8).Shrink(0).AlignItems(ui.Center).Bind(&fit.actions).Children(actions)
+				ui.Row().Style(s.Gap(8), s.NoShrink(true), s.Align(s.Center)).Ref(&actionsEl).Children(actions)
+				actSize = actionsEl.Size()
 			}
 		})
-		if tabs != nil && !fit.inline {
-			ui.Row(c).FillWidth().Margin(12, 0, 0, 0).Bind(&fit.tabs).Children(tabs)
-		}
+		ui.Show(func() bool { return !inline.Get() }, func() {
+			ui.Row().Style(s.Width(s.Fill), s.Margin(12, 0, 0, 0)).Children(tabs)
+		})
 	})
+	ui.Watch(func() bool {
+		tw := tabsW.Get()
+		if tw <= 0 {
+			return true
+		}
+		var aw float32
+		if actSize != nil {
+			aw = actSize.Get().Width
+		}
+		return tw <= winSize.Get().Width-titleSize.Get().Width-aw-16
+	}, func(v, _ bool) {
+		inline.Set(v)
+	})
+	return col
 }
 
 func ScrolledEdge(el ui.Element) ui.Element {
-	color := LineSoft
 	return el.DrawOver(func(p *ui.Painter, r ui.Rect) {
-		p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: 1}, color, 0)
+		p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: 1}, LineSoft, 0)
 	})
 }
 
-func SectionHeader(c *ui.Context, title string, trailing func()) ui.Element {
-	return Section(c, title, trailing)
+func SectionHeader(title string, trailing func()) ui.Element {
+	return Section(title, trailing)
 }
 
-func FormGroup(c *ui.Context, title string, trailing, rows func()) ui.Element {
+func FormGroup(title string, trailing, rows func()) ui.Element {
 	if title == "" {
 		panic("kit.FormGroup: a group requires a title")
 	}
-	return PresenceMotion(ui.Column(c.Key(groupMotionKey(title))).FillWidth().Shrink(0).Gap(4)).Children(func() {
-		SectionHeader(c, title, trailing)
-		ui.Column(c).FillWidth().Padding(0, 16).Radius(RadiusM).Background(Surface).Border(1, LineSoft).Children(rows)
+	return PresenceMotion(ui.Column().Key(groupMotionKey(title)).Style(s.Width(s.Fill), s.NoShrink(true), s.Gap(4))).Children(func() {
+		SectionHeader(title, trailing)
+		ui.Column().Style(s.Width(s.Fill), s.Padding(0, 16), s.Radius(RadiusM), s.Background(Surface), s.BorderWidth(1), s.BorderColor(LineSoft)).Children(rows)
 	})
 }
 
 // FormColumn keeps the header and all setting groups on the same centered grid.
-func FormColumn(c *ui.Context, build func()) ui.Element {
-	return ui.Column(c).FillWidth().MaxWidth(1120).AlignSelf(ui.Center).MinWidth(0).MinHeight(0).Children(build)
+func FormColumn(build func()) ui.Element {
+	return ui.Column().Style(s.Width(s.Fill), s.MaxWidth(1120), s.AlignSelf(s.Center), s.MinWidth(0), s.MinHeight(0)).Children(build)
 }
 
-func Field(c *ui.Context, label string, control func()) ui.Element {
-	return ui.Column(c).FillWidth().Shrink(0).Gap(4).Children(func() {
-		Label(c, label, SectionText)
+func Field(label string, control func()) ui.Element {
+	return ui.Column().Style(s.Width(s.Fill), s.NoShrink(true), s.Gap(4)).Children(func() {
+		Label(label, SectionText)
 		control()
 	})
 }
 
-func FormRow(c *ui.Context, label, hint string, control func()) ui.Element {
-	return SettingRow(c, label, hint, control)
+func FormRow[S ui.StringValue](label string, hint S, control func()) ui.Element {
+	return SettingRow(label, hint, control)
 }
 
-func FormWideRow(c *ui.Context, label, value string, body func()) ui.Element {
-	return LayoutMotion(ui.Column(c.Key(settingMotionKey(label))).FillWidth().Padding(12, 0).Gap(8)).Children(func() {
+func FormWideRow(label, value string, body func()) ui.Element {
+	return LayoutMotion(ui.Column().Key(settingMotionKey(label)).Style(s.Width(s.Fill), s.Padding(12, 0), s.Gap(8))).Children(func() {
 		if label != "" {
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				Line(c, label, Body).Grow(1)
+			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+				Line(label, Body).Style(s.Grow(1))
 				if value != "" {
-					Label(c, value, Caption).SingleLine().Shrink(0)
+					Label(value, Caption).Style(s.SingleLine(true), s.NoShrink(true))
 				}
 			})
 		}
@@ -232,24 +265,19 @@ func FormWideRow(c *ui.Context, label, value string, body func()) ui.Element {
 	})
 }
 
-func FormValueRow(c *ui.Context, label, value string, action func()) ui.Element {
-	return FormRow(c, label, "", func() {
-		Line(c, MiddleEllipsis(value, 54), BodyMuted).MaxWidth(W(420)).Shrink(1).Tooltip(value).Selectable()
+func FormValueRow(label, value string, action func()) ui.Element {
+	return FormRow(label, "", func() {
+		Line(MiddleEllipsis(value, 54), BodyMuted).Style(s.MaxWidth(W(420)), s.Shrink(1)).Tooltip(value).Selectable()
 		if action != nil {
 			action()
 		}
 	})
 }
 
-func BackBar(c *ui.Context, parent string, onBack func(), trailing func()) ui.Element {
-	return ui.Row(c).FillWidth().Height(ControlH()).Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
-		back := BackButton(c, parent, onBack).Margin(0, 0, 0, -8)
-		focused := ui.Local(back, "detail-focus", func() bool { return false })
-		if !*focused {
-			back.Focus()
-			*focused = true
-		}
-		ui.Spacer(c)
+func BackBar(parent string, onBack func(), trailing func()) ui.Element {
+	return ui.Row().Style(s.Width(s.Fill), s.Height(ControlH()), s.NoShrink(true), s.Gap(8), s.Align(s.Center)).Children(func() {
+		BackButton(parent, onBack).Style(s.Margin(0, 0, 0, -8)).AutoFocus()
+		ui.Spacer()
 		if trailing != nil {
 			trailing()
 		}
@@ -265,27 +293,27 @@ func MiddleEllipsis(value string, limit int) string {
 	return string(runes[:left]) + "…" + string(runes[len(runes)-(limit-left-1):])
 }
 
-func DetailRow(c *ui.Context, label, value string, control func()) ui.Element {
-	return ui.Row(c).FillWidth().Padding(10, 2).Gap(12).AlignItems(ui.Center).Children(func() {
-		Line(c, label, Caption).Shrink(0)
-		Label(c, value, Caption).Grow(1).MinWidth(0).MaxLines(2).Wrap().Selectable()
+func DetailRow(label, value string, control func()) ui.Element {
+	return ui.Row().Style(s.Width(s.Fill), s.Padding(10, 2), s.Gap(12), s.Align(s.Center)).Children(func() {
+		Line(label, Caption).Style(s.NoShrink(true))
+		Label(value, Caption).Style(s.Grow(1), s.MinWidth(0), s.MaxLines(2), s.NoWrap(false)).Selectable()
 		if control != nil {
 			control()
 		}
 	})
 }
 
-func Divider(c *ui.Context) ui.Element {
-	return ui.Divider(c)
+func Divider() ui.Element {
+	return ui.Divider()
 }
 
-func Scroll(c *ui.Context, fn func()) ui.Element {
-	pad := Pad(c)
-	return ui.Scroll(c).Scrollbars(false).Grow(1).FillWidth().Children(func() {
-		ui.Column(c).FillWidth().Shrink(0).Gap(S24).Padding(0, ScrollbarGutter, pad, 0).Children(fn)
+func Scroll(fn func()) ui.Element {
+	pad := Pad()
+	return ui.ScrollView().Scrollbars(false).Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.NoShrink(true), s.Gap(S24), s.Padding(0, ScrollbarGutter, pad, 0)).Children(fn)
 	})
 }
 
-func ErrorText(c *ui.Context, text string) ui.Element {
-	return FoldMotion(Label(c.Key(motionStateKey("error")), text, Caption).TextColor(Red).MaxLines(3).Wrap()).ContentTransition(ValueMotion)
+func ErrorText[V ui.StringValue](text V) ui.Element {
+	return FoldMotion(Label(text, Caption).Key(motionStateKey("error")).Style(s.TextColor(Red), s.MaxLines(3), s.NoWrap(false))).ContentTransition(ValueMotion)
 }

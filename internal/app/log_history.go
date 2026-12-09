@@ -29,7 +29,8 @@ func (a *app) releaseLogHistory() {
 	s.request++
 	s.listID++
 	s.data, s.initialized = page.LogHistoryData{}, false
-	a.pages.logs = page.Logs{}
+	a.pages.logs.Reset()
+	a.bump(a.logsRev)
 }
 
 func (a *app) refreshLogHistory() {
@@ -38,6 +39,7 @@ func (a *app) refreshLogHistory() {
 		s.listCancel()
 	}
 	s.initialized, s.data.Listing = true, true
+	a.bump(a.logsRev)
 	s.listID++
 	token := s.listID
 	ctx, cancel := context.WithCancel(a.ctx)
@@ -56,9 +58,11 @@ func (a *app) refreshLogHistory() {
 			s.data.Listing = false
 			if err != nil {
 				s.data.Error = err.Error()
+				a.bump(a.logsRev)
 				return
 			}
 			s.data.Files, s.data.Error = files, ""
+			a.bump(a.logsRev)
 		})
 	})
 }
@@ -72,6 +76,7 @@ func (a *app) chooseLogHistory(name string) {
 	token := s.request
 	s.data.File, s.data.Lines, s.data.Error, s.data.Truncated = name, nil, "", false
 	s.data.Loading = name != ""
+	a.bump(a.logsRev)
 	if name == "" {
 		return
 	}
@@ -108,6 +113,7 @@ func (a *app) chooseLogHistory(name string) {
 			if err != nil {
 				s.data.Error = err.Error()
 			}
+			a.bump(a.logsRev)
 		})
 	})
 }

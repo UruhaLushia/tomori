@@ -5,8 +5,6 @@ import (
 	"os"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
-
 	"github.com/UruhaLushia/tomori/internal/app/page"
 	"github.com/UruhaLushia/tomori/internal/config"
 	"github.com/UruhaLushia/tomori/internal/fsutil"
@@ -30,6 +28,7 @@ func (a *app) openDirectoryEditor(entry config.GameDirectory, edit bool) {
 	}
 	e.data = page.DirectoryEditorData{Open: true, Title: title, Name: entry.Name, Path: entry.Path}
 	a.pathBusy = true
+	a.bump(a.dialogsRev)
 }
 
 func (a *app) closeDirectoryEditor() {
@@ -41,6 +40,7 @@ func (a *app) closeDirectoryEditor() {
 	e.request++
 	e.data.Open, e.data.Saving = false, false
 	a.pathBusy = a.pathDialogsOpen()
+	a.bump(a.dialogsRev)
 }
 
 func (a *app) browseEditorDirectory() {
@@ -65,6 +65,7 @@ func (a *app) saveDirectoryEditor() {
 	ctx, cancel := context.WithCancel(a.ctx)
 	e.cancel = cancel
 	e.data.Saving, e.data.Error = true, ""
+	a.bump(a.dialogsRev)
 	path, name, original := e.data.Path, e.data.Name, e.original
 	a.workers.Go(func() {
 		resolved, err := prepareGameDirectory(ctx, path)
@@ -84,10 +85,13 @@ func (a *app) saveDirectoryEditor() {
 			}
 			if err != nil {
 				e.data.Error = err.Error()
+				a.bump(a.dialogsRev)
 				return
 			}
 			a.saveConfig()
 			a.closeDirectoryEditor()
+			a.bump(a.cfgRev)
+			a.bump(a.instancesRev)
 		})
 	})
 }
@@ -109,8 +113,11 @@ func prepareGameDirectory(ctx context.Context, path string) (string, error) {
 	return resolveGameDirectory(path)
 }
 
-func (a *app) directoryEditorView(c *ui.Context) {
-	page.DirectoryEditor(c, &a.directoryEditor.data, page.DirectoryEditorActions{
+func (a *app) directoryEditorView() {
+	page.DirectoryEditor(func() *page.DirectoryEditorData {
+		a.dialogsRev.Get()
+		return &a.directoryEditor.data
+	}, page.DirectoryEditorActions{
 		Browse: a.browseEditorDirectory, Save: a.saveDirectoryEditor, Cancel: a.closeDirectoryEditor,
 	})
 }

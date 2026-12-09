@@ -3,6 +3,7 @@ package app
 import (
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/UruhaLushia/tomori/internal/app/page"
@@ -87,36 +88,125 @@ func (d *downloadJob) finish(err error) {
 	}
 }
 
-func (a *app) downloadButton(c *ui.Context) {
-	jobs := a.downloadJobs(c)
-	done, total := float64(0), float64(0)
-	failure, completed := false, false
+type downloadSummary struct {
+	fraction  float64
+	active    bool
+	failure   bool
+	completed bool
+}
+
+func (a *app) downloadSummary() downloadSummary {
+	var done, total float64
+	var out downloadSummary
+	now := time.Now()
 	for _, op := range a.operations {
 		if !op.visible {
 			continue
 		}
-		age := c.Now().Sub(op.finishedAt)
 		if op.job.data.Active {
 			weight := max(1, float64(op.job.data.Total))
 			done += weight * op.job.data.Fraction()
 			total += weight
 		} else if op.job.data.Error != "" && !op.viewed {
-			failure = true
-		} else if op.job.data.Error == "" && !op.finishedAt.IsZero() && age < 3*time.Second {
-			completed = true
-			c.After(3*time.Second - age)
+			out.failure = true
+		} else if op.job.data.Error == "" && !op.finishedAt.IsZero() && now.Sub(op.finishedAt) < 3*time.Second {
+			out.completed = true
 		}
 	}
-	if total == 0 && !failure && !completed && !a.downloadOpen {
-		return
+	out.active = total > 0
+	out.fraction = done / max(1, total)
+	return out
+}
+
+func (a *app) downloadButton() {
+	c := ui.Current()
+	var cancelClose, cancelComplete func()
+	ui.OnCleanup(func() {
+		if cancelClose != nil {
+			cancelClose()
+		}
+		if cancelComplete != nil {
+			cancelComplete()
+		}
+	})
+
+	scheduleCleanup := func(delay time.Duration, slot *func()) {
+		if *slot != nil {
+			(*slot)()
+			*slot = nil
+		}
+		if delay <= 0 {
+			return
+		}
+		*slot = c.After(delay, func() {
+			*slot = nil
+			a.pruneFinishedDownloads()
+			a.bump(a.downloadsRev)
+		})
 	}
-	c.Key("download-tasks")
-	trigger := kit.TaskIndicator(c, done/max(1, total), total > 0, failure, func() { a.downloadOpen = !a.downloadOpen }).
-		Label(locales.Downloads4()).Tooltip(locales.Downloads4()).Expanded(a.downloadOpen)
-	if a.downloadOpen {
-		trigger.Background(kit.Press)
-	}
-	a.pages.downloadTasks.View(c, trigger, &a.downloadOpen, jobs, a.cancelOperation)
+
+	ui.Watch(a.downloadOpen.Get, func(open, _ bool) {
+		if open {
+			if cancelClose != nil {
+				cancelClose()
+				cancelClose = nil
+			}
+			a.downloadClosed = time.Time{}
+			changed := false
+			for _, op := range a.operations {
+				if !op.job.data.Active && !op.viewed {
+					op.viewed = true
+					changed = true
+				}
+			}
+			if changed {
+				a.bump(a.downloadsRev)
+			}
+			return
+		}
+		a.downloadClosed = time.Now()
+		scheduleCleanup(200*time.Millisecond, &cancelClose)
+	})
+
+	ui.Watch(a.downloadsRev.Get, func(_, _ uint64) {
+		var soonest time.Duration
+		now := time.Now()
+		for _, op := range a.operations {
+			if !op.visible || op.job.data.Active || op.job.data.Error != "" || op.finishedAt.IsZero() {
+				continue
+			}
+			left := 3*time.Second - now.Sub(op.finishedAt)
+			if left > 0 && (soonest == 0 || left < soonest) {
+				soonest = left
+			}
+		}
+		scheduleCleanup(soonest, &cancelComplete)
+	})
+
+	summary := ui.NewMemo(func() downloadSummary {
+		a.downloadsRev.Get()
+		return a.downloadSummary()
+	})
+
+	ui.Show(func() bool {
+		st := summary.Get()
+		return st.active || st.failure || st.completed || a.downloadOpen.Get()
+	}, func() {
+		trigger := kit.TaskIndicator(
+			func() float64 { return summary.Get().fraction },
+			func() bool { return summary.Get().active },
+			func() bool { return summary.Get().failure },
+			func() { a.downloadOpen.Set(!a.downloadOpen.Peek()) },
+		).Key("download-tasks").
+			Label(locales.Downloads4()).
+			Tooltip(locales.Downloads4()).
+			Expanded(a.downloadOpen).
+			Style(s.When(a.downloadOpen, s.Background(kit.Press)))
+		a.pages.downloadTasks.View(trigger, a.downloadOpen, func() []page.DownloadJob {
+			a.downloadsRev.Get()
+			return a.downloadJobs()
+		}, a.cancelOperation)
+	})
 }
 
 func (a *app) pruneOperations() {
@@ -146,36 +236,27 @@ func (a *app) discardCompletedOperations() {
 	a.operationOrder = kept
 	clear(a.downloadRows)
 	a.downloadRows = a.downloadRows[:0]
+	a.bump(a.downloadsRev)
 }
 
-func (a *app) downloadJobs(c *ui.Context) []page.DownloadJob {
-	if a.downloadOpen {
-		a.downloadClosed = time.Time{}
-		for _, op := range a.operations {
-			if !op.job.data.Active {
-				op.viewed = true
-			}
-		}
-	} else {
-		if a.downloadClosed.IsZero() {
-			a.downloadClosed = c.Now()
-		}
-		if c.Now().Sub(a.downloadClosed) >= 200*time.Millisecond {
-			kept := a.operationOrder[:0]
-			for _, id := range a.operationOrder {
-				op := a.operations[id]
-				finished := !op.finishedAt.IsZero() && c.Now().Sub(op.finishedAt) >= 3*time.Second
-				if !op.job.data.Active && (op.job.data.Error != "" && op.viewed || op.job.data.Error == "" && finished) {
-					delete(a.operations, id)
-				} else {
-					kept = append(kept, id)
-				}
-			}
-			a.operationOrder = kept
+func (a *app) pruneFinishedDownloads() {
+	if a.downloadOpen.Peek() || a.downloadClosed.IsZero() || time.Since(a.downloadClosed) < 200*time.Millisecond {
+		return
+	}
+	kept := a.operationOrder[:0]
+	for _, id := range a.operationOrder {
+		op := a.operations[id]
+		finished := !op.finishedAt.IsZero() && time.Since(op.finishedAt) >= 3*time.Second
+		if !op.job.data.Active && (op.job.data.Error != "" && op.viewed || op.job.data.Error == "" && finished) {
+			delete(a.operations, id)
 		} else {
-			c.After(200 * time.Millisecond)
+			kept = append(kept, id)
 		}
 	}
+	a.operationOrder = kept
+}
+
+func (a *app) downloadJobs() []page.DownloadJob {
 	clear(a.downloadRows)
 	a.downloadRows = a.downloadRows[:0]
 	for _, id := range a.operationOrder {

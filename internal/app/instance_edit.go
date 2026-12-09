@@ -42,6 +42,7 @@ func (a *app) openInstanceEdit(key, mode string) {
 	a.pathBusy = true
 	a.instanceEdit.original = nil
 	a.loadInstanceIcon(instance)
+	a.bump(a.dialogsRev)
 	if mode == "icon" {
 		token := a.instanceEdit.request
 		ctx, cancel := context.WithCancel(a.ctx)
@@ -58,6 +59,7 @@ func (a *app) openInstanceEdit(key, mode string) {
 					a.instanceEdit.original = bitmap
 					if a.instanceEdit.data.Changed && a.instanceEdit.data.Source == "" {
 						a.instanceEdit.data.Icon = bitmap
+						a.bump(a.dialogsRev)
 					}
 				}
 			})
@@ -77,6 +79,7 @@ func (a *app) closeInstanceEdit() {
 	a.instanceEdit.data = page.InstanceEditData{}
 	a.instanceEdit.original = nil
 	a.pathBusy = a.pathDialogsOpen()
+	a.bump(a.dialogsRev)
 }
 
 func (a *app) saveInstanceEdit() {
@@ -87,9 +90,11 @@ func (a *app) saveInstanceEdit() {
 	instance, ok := a.instanceByKey(d.Key)
 	if !ok {
 		d.Error = locales.InstanceDirectoryChangedRefreshAndTryAgain()
+		a.bump(a.dialogsRev)
 		return
 	}
 	d.Saving, d.Error = true, ""
+	a.bump(a.dialogsRev)
 	snapshot, token := *d, a.instanceEdit.request
 	directories := slices.Clone(a.cfg.Directories.Entries)
 	protected := []string{config.DefaultGameDirectory()}
@@ -139,6 +144,7 @@ func (a *app) saveInstanceEdit() {
 			d.Saving = false
 			if err != nil {
 				d.Error = err.Error()
+				a.bump(a.dialogsRev)
 				return
 			}
 			scanID := a.scanID
@@ -160,8 +166,11 @@ func (a *app) saveInstanceEdit() {
 				}
 				a.cfg.Directories.SelectedInstance = a.currentVersion()
 				a.saveConfig()
+				a.bump(a.cfgRev)
 			}
 			a.closeInstanceEdit()
+			a.bump(a.instancesRev)
+			a.bump(a.homeRev)
 			if a.scanID == scanID {
 				a.scanInstalled()
 			}
@@ -185,13 +194,17 @@ func protectInstanceTrash(ctx context.Context, target string, paths []string) er
 	return ctx.Err()
 }
 
-func (a *app) instanceEditView(c *ui.Context) {
-	page.InstanceEdit(c, &a.instanceEdit.data, page.InstanceEditActions{
+func (a *app) instanceEditView() {
+	page.InstanceEdit(func() *page.InstanceEditData {
+		a.dialogsRev.Get()
+		return &a.instanceEdit.data
+	}, page.InstanceEditActions{
 		Save: a.saveInstanceEdit, Close: a.closeInstanceEdit,
 		Browse: func() { a.openDirectoryPicker(pickerInstanceIcon, a.instanceEdit.data.Path) },
 		Reset: func() {
 			a.instanceEdit.data.Source, a.instanceEdit.data.Error = "", ""
 			a.instanceEdit.data.Icon, a.instanceEdit.data.Changed = a.instanceEdit.original, true
+			a.bump(a.dialogsRev)
 		},
 	})
 }
@@ -199,6 +212,7 @@ func (a *app) instanceEditView(c *ui.Context) {
 func (a *app) confirmInstanceIcon(ctx context.Context, token uint64, path string) {
 	p := &a.directoryPicker
 	p.data.Saving, p.data.Error = true, ""
+	a.bump(a.directoryPicker.rev)
 	key, win := p.instanceKey, p.win
 	a.workers.Go(func() {
 		bitmap, err := readIconPreview(ctx, path)
@@ -210,16 +224,19 @@ func (a *app) confirmInstanceIcon(ctx context.Context, token uint64, path string
 			p.data.Saving = false
 			if err != nil {
 				p.data.Error = err.Error()
+				a.bump(a.directoryPicker.rev)
 				return
 			}
 			d := &a.instanceEdit.data
 			if !d.Open || d.Key != key || d.Mode != "icon" {
 				a.closeDirectoryPicker()
+				a.bump(a.directoryPicker.rev)
 				return
 			}
 			d.Source, d.Icon, d.Changed, d.Error = path, bitmap, true, ""
 			a.closeDirectoryPicker()
-			a.win.Invalidate()
+			a.bump(a.directoryPicker.rev)
+			a.bump(a.dialogsRev)
 		})
 	})
 }

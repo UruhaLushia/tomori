@@ -9,7 +9,6 @@ import (
 	"github.com/UruhaLushia/tomori/internal/minecraft"
 	"github.com/UruhaLushia/tomori/internal/modpack"
 	"github.com/UruhaLushia/tomori/locales"
-	"github.com/egoist/mygo/ui"
 )
 
 type packRestoreState struct {
@@ -34,6 +33,7 @@ func (a *app) openPackRestore(key string) {
 	a.packRestore.instance = instance
 	a.packRestore.data = page.PackRestoreData{Open: true, Key: key, Name: instance.Name}
 	a.pathBusy = true
+	a.bump(a.dialogsRev)
 	a.loadPackBackups()
 }
 
@@ -53,6 +53,7 @@ func (a *app) closePackRestore() {
 	s.confirm = nil
 	s.instance, s.pending = minecraft.Instance{}, nil
 	a.pathBusy = a.pathDialogsOpen()
+	a.bump(a.dialogsRev)
 }
 
 func (a *app) loadPackBackups() {
@@ -69,6 +70,7 @@ func (a *app) loadPackBackups() {
 	ctx, cancel := context.WithCancel(a.ctx)
 	s.cancel = cancel
 	s.data.Busy, s.data.Error, s.data.Status = true, "", locales.Loading()
+	a.bump(a.dialogsRev)
 	service := a.newService()
 	a.workers.Go(func() {
 		defer cancel()
@@ -95,6 +97,7 @@ func (a *app) loadPackBackups() {
 			if err != nil && !operationCanceled(err) {
 				s.data.Error = err.Error()
 			}
+			a.bump(a.dialogsRev)
 		})
 	})
 }
@@ -117,6 +120,7 @@ func (a *app) inspectPackBackup(info modpack.BackupInfo) {
 	confirm := make(chan struct{}, 1)
 	s.confirm = confirm
 	s.data.Busy, s.data.Error, s.data.Status = true, "", locales.CheckingBackup()
+	a.bump(a.dialogsRev)
 	id := s.request
 	service := a.newService()
 	progress := func(p minecraft.Progress) {
@@ -126,6 +130,7 @@ func (a *app) inspectPackBackup(info modpack.BackupInfo) {
 				return
 			}
 			s.data.Status = label
+			a.bump(a.dialogsRev)
 		})
 	}
 	a.workers.Go(func() {
@@ -149,6 +154,7 @@ func (a *app) inspectPackBackup(info modpack.BackupInfo) {
 					s.data.Info = prepared.Info
 					s.data.Space = page.SpaceData{Report: report}
 					s.data.Busy, s.data.Ready = false, true
+					a.bump(a.dialogsRev)
 				})
 				select {
 				case <-ctx.Done():
@@ -173,7 +179,9 @@ func (a *app) inspectPackBackup(info modpack.BackupInfo) {
 			}
 			if backup != "" {
 				a.scanInstalled()
+				a.bump(a.instancesRev)
 			}
+			a.bump(a.dialogsRev)
 			a.loadPackRecoveries(false)
 		})
 		a.finishOperation(token, err)
@@ -186,6 +194,7 @@ func (a *app) applyPackRestore() {
 		return
 	}
 	s.data.Busy, s.data.Status = true, locales.RestoreModpack()
+	a.bump(a.dialogsRev)
 	select {
 	case s.confirm <- struct{}{}:
 	default:
@@ -198,12 +207,16 @@ func (a *app) backPackRestore() {
 		return
 	}
 	s.data.Busy, s.data.Status = true, locales.Canceling()
+	a.bump(a.dialogsRev)
 	a.cancelOperation(s.operation)
 }
 
-func (a *app) packRestoreView(c *ui.Context) {
+func (a *app) packRestoreView() {
 	s := &a.packRestore
-	s.view.View(c, &s.data, page.PackRestoreActions{
+	s.view.View(func() *page.PackRestoreData {
+		a.dialogsRev.Get()
+		return &s.data
+	}, page.PackRestoreActions{
 		Close: a.closePackRestore, Refresh: a.loadPackBackups, Choose: a.inspectPackBackup, Apply: a.applyPackRestore, Back: a.backPackRestore,
 		OpenBackup: func() {
 			if s.data.Backup != "" {

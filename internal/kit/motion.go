@@ -1,8 +1,10 @@
 package kit
 
 import (
+	"reflect"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -21,59 +23,97 @@ const (
 )
 
 var (
-	MotionFast        = ui.Animation{Duration: motionFast, Ease: ui.EaseOut}
-	MotionMove        = ui.Animation{Duration: motionMove, Ease: ui.EaseOut}
-	MotionPageTop     = ui.Animation{Duration: motionPageTop, Ease: ui.EaseInOut}
-	MotionPage        = ui.Animation{Duration: motionPage, Ease: ui.EaseInOut}
-	MotionNavRail     = ui.Animation{Duration: motionNavRail, Ease: ui.EaseOut}
-	MotionInOut       = ui.Animation{Duration: motionMove, Ease: ui.EaseInOut}
-	MotionUnfold      = ui.Animation{Duration: motionUnfold, Ease: ui.EaseOut}
-	MotionShow        = ui.Animation{Duration: motionShow, Ease: ui.EaseOut}
-	MotionSpring      = ui.Animation{Spring: ui.SpringOptions{Duration: motionMove, Bounce: 0.06}}
-	ImageMotion       = ui.ContentTransition{Animation: &MotionFast}
-	ValueMotion       = ui.ContentTransition{Animation: &MotionMove}
-	NumberMotion      = ui.ContentTransition{Numeric: true, Animation: &MotionMove}
-	layoutTransition  = ui.ElementTransition{Position: true, Animation: &MotionMove}
-	contentTransition = ui.ElementTransition{
-		Position: true, Animation: &MotionMove, Enter: &ui.Motion{Y: 4, Opacity: 0}, Exit: &ui.Motion{Y: -2, Opacity: 0},
-	}
-	presenceTransition = ui.ElementTransition{
-		Position: true, Animation: &MotionFast,
-		Enter: &ui.Motion{Y: 3}, Exit: &ui.Motion{Y: -2, Opacity: 0},
-	}
-	foldTransition = ui.ElementTransition{
-		Position: true, Animation: &MotionUnfold,
-		Enter: &ui.Motion{Collapse: true}, Exit: &ui.Motion{Collapse: true},
-	}
-	popupTransition = ui.ElementTransition{
-		Position: true, Animation: &MotionFast,
-		Enter: &ui.Motion{Y: -4, Scale: 0.985}, Exit: &ui.Motion{Y: -2, Scale: 0.99},
-	}
+	MotionFast    = ui.Animation{Duration: motionFast, Ease: ui.EaseOut}
+	MotionMove    = ui.Animation{Duration: motionMove, Ease: ui.EaseOut}
+	MotionPageTop = ui.Animation{Duration: motionPageTop, Ease: ui.EaseInOut}
+	MotionPage    = ui.Animation{Duration: motionPage, Ease: ui.EaseInOut}
+	MotionNavRail = ui.Animation{Duration: motionNavRail, Ease: ui.EaseOut}
+	MotionInOut   = ui.Animation{Duration: motionMove, Ease: ui.EaseInOut}
+	MotionUnfold  = ui.Animation{Duration: motionUnfold, Ease: ui.EaseOut}
+	MotionShow    = ui.Animation{Duration: motionShow, Ease: ui.EaseOut}
+	MotionSpring  = ui.Animation{Spring: ui.SpringOptions{Duration: motionMove, Bounce: 0.06}}
+	ImageMotion   = ui.ContentTransition{Animation: MotionFast}
+	ValueMotion   = ui.ContentTransition{Animation: MotionMove}
+	NumberMotion  = ui.ContentTransition{Numeric: true, Animation: MotionMove}
+
+	layoutMotion  = ui.Animate(&ui.Transition{Animation: MotionMove, Position: true})
+	contentMotion = s.Of(
+		s.Enter(s.Y(4), s.Opacity(0)),
+		s.Exit(s.Y(-2), s.Opacity(0)),
+		ui.Animate(&ui.Transition{Animation: MotionMove, Position: true, Opacity: true, Pose: true}),
+	)
+	presenceMotion = s.Of(
+		s.Enter(s.Y(3), s.Opacity(0)),
+		s.Exit(s.Y(-2), s.Opacity(0)),
+		ui.Animate(&ui.Transition{Animation: MotionFast, Position: true, Opacity: true, Pose: true}),
+	)
+	foldMotion = s.Of(
+		s.Enter(s.Collapse(true), s.Opacity(0)),
+		s.Exit(s.Collapse(true), s.Opacity(0)),
+		ui.Animate(&ui.Transition{Animation: MotionUnfold, Position: true, Opacity: true}),
+	)
+	crossfadeMotion = s.Of(
+		s.Enter(s.Opacity(0)),
+		s.Exit(s.Opacity(0)),
+		ui.Animate(&ui.Transition{Animation: MotionFast, Opacity: true}),
+	)
+	controlMotion = s.Of(
+		s.Pressed(s.Scale(0.98)),
+		s.Disabled(s.Scale(1)),
+		ui.Animate(&ui.Transition{Animation: MotionFast, Position: true, Pose: true, Colors: true}),
+	)
+	cardMotion = s.Of(
+		s.Hover(s.Y(-2)),
+		s.Pressed(s.Y(0), s.Scale(0.985)),
+		s.Disabled(s.Y(0), s.Scale(1)),
+		ui.Animate(&ui.Transition{Animation: MotionSpring, Position: true, Pose: true, Colors: true}),
+	)
+	popupMotion = s.Of(
+		s.Origin(0.5, 0),
+		s.Enter(s.Y(-4), s.Scale(0.985), s.Opacity(0)),
+		s.Exit(s.Y(-2), s.Scale(0.99), s.Opacity(0)),
+		ui.Animate(&ui.Transition{Animation: MotionFast, Position: true, Opacity: true, Pose: true}),
+	)
+	progressTrack = s.Of(
+		s.Height(4), s.Radius(RadiusFull), s.Background(LineSoft), s.Overflow(s.Clip),
+	)
+	progressFillBase = s.Of(
+		s.Height(s.Fill), s.Radius(RadiusFull), s.Background(Accent),
+	)
+	dialogPanelBase = s.Of(
+		s.Padding(24), s.Gap(16), s.Radius(RadiusL),
+		s.Background(Surface), s.BorderWidth(1), s.BorderColor(LineColor),
+		s.Shadow(s.BoxShadow{X: 0, Y: 8, Blur: 24, Spread: 0, Color: Shadow}),
+		s.Enter(s.Y(10), s.Opacity(0)),
+		s.Exit(s.Y(10), s.Opacity(0)),
+		ui.Animate(&ui.Transition{Animation: MotionMove, Position: true, Size: true, Pose: true, Opacity: true, Colors: true}),
+	)
 )
 
 func NavigationPageMotion(el ui.Element, horizontal bool, direction int) ui.Element {
 	if direction == 0 {
 		direction = 1
 	}
-	enter := &ui.Motion{Opacity: 0.35}
+	var offset s.Attr
+	animation := MotionPage
 	if horizontal {
-		enter.X = float32(direction * 18)
+		offset = s.X(float32(direction * 18))
+		animation = MotionPageTop
 	} else {
-		enter.Y = float32(direction * 14)
+		offset = s.Y(float32(direction * 14))
 	}
-	animation := &MotionPage
-	if horizontal {
-		animation = &MotionPageTop
-	}
-	return el.Transition(ui.ElementTransition{Position: true, Colors: true, Animation: animation, Enter: enter})
+	return el.Style(
+		s.Enter(s.Opacity(0.35), offset),
+		ui.Animate(&ui.Transition{Animation: animation, Position: true, Colors: true, Opacity: true, Pose: true}),
+	)
 }
 
-func PageMotion(c *ui.Context, el ui.Element) ui.Element {
+func PageMotion(el ui.Element) ui.Element {
 	return NavigationPageMotion(el, false, 1)
 }
 
-func ContentMotion(c *ui.Context, el ui.Element) ui.Element {
-	return el.Transition(contentTransition)
+func ContentMotion(el ui.Element) ui.Element {
+	return el.Style(contentMotion)
 }
 
 // SlideMotion uses opposite entry directions for forward and back navigation.
@@ -82,86 +122,91 @@ func SlideMotion(el ui.Element, forward bool) ui.Element {
 	if !forward {
 		x = -x
 	}
-	return el.Transition(ui.ElementTransition{
-		Position: true, Animation: &MotionMove, Enter: &ui.Motion{X: x, Opacity: 0.15},
-	})
+	return el.Style(
+		s.Enter(s.X(x), s.Opacity(0.15)),
+		ui.Animate(&ui.Transition{Animation: MotionMove, Position: true, Opacity: true, Pose: true}),
+	)
 }
 
 func Crossfade(el ui.Element) ui.Element {
-	return el.Transition(ui.ElementTransition{Animation: &MotionFast, Enter: &ui.Motion{}, Exit: &ui.Motion{}})
+	return el.Style(crossfadeMotion)
 }
 
 func LayoutMotion(el ui.Element) ui.Element {
-	return el.Transition(layoutTransition)
+	return el.Style(layoutMotion)
 }
 
 func PresenceMotion(el ui.Element) ui.Element {
-	return el.Transition(presenceTransition)
+	return el.Style(presenceMotion)
 }
 
 func FoldMotion(el ui.Element) ui.Element {
-	return el.Transition(foldTransition)
+	return el.Style(foldMotion)
 }
 
 func MatchedMotion(el ui.Element, key any) ui.Element {
-	transition := presenceTransition
-	transition.Match = key
-	return el.Transition(transition)
+	return el.Style(
+		s.Enter(s.Y(3), s.Opacity(0)),
+		s.Exit(s.Y(-2), s.Opacity(0)),
+		ui.Animate(&ui.Transition{Animation: MotionFast, Position: true, Opacity: true, Pose: true, Match: key}),
+	)
 }
 
 func ControlMotion(el ui.Element) ui.Element {
-	pose := ui.Pose{}
-	if el.Pressed() && !el.IsDisabled() {
-		pose.Scale = 0.98
-	}
-	return LayoutMotion(el).AnimatePose(pose, MotionFast)
+	return el.Style(controlMotion)
 }
 
-func Progress(c *ui.Context, value float64) ui.Element {
-	if value < 0 {
-		return ui.Progress(c, value)
-	}
-	target := float32(max(0, min(1, value)))
-	el := ui.Box(c).Height(4).Radius(RadiusFull).Background(LineSoft).Clip().Role(ui.RoleProgress).Range(0, 1, float64(target))
-	state := ui.Local(el, "progress", func() progressMotion { return progressMotion{from: target, to: target, at: c.Now()} })
-	if state.to != target {
-		state.from, state.to, state.at = state.value(c.Now()), target, c.Now()
-	}
-	if c.Preferences().ReduceMotion {
-		state.from = target
-	}
-	color := Accent
-	return el.Draw(func(p *ui.Painter, r ui.Rect) {
-		fill := state.value(p.Now())
-		if state.from != state.to && p.Now().Sub(state.at) < motionFast {
-			p.AnimationFrame()
+func Progress[F ui.FloatValue](value F) ui.Element {
+	static, read := floatReader(value)
+	if read == nil {
+		if static < 0 {
+			return ui.ProgressBar(static).Style(s.Height(4), s.Radius(RadiusFull), s.Background(LineSoft), s.TextColor(Accent))
 		}
-		p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W * fill, H: r.H}, color, r.H/2)
+		pct := float32(max(0, min(1, static))) * 100
+		return ui.Box().Style(progressTrack).Role(ui.RoleProgress).Range(0, 1, static).Children(func() {
+			ui.Box().Style(progressFillBase, s.Width(s.Percent(pct)))
+		})
+	}
+	return ui.Box().Style(progressTrack).Role(ui.RoleProgress).Range(0, 1, value).Children(func() {
+		ui.Show(func() bool { return read() < 0 }, func() {
+			ui.ProgressBar(-1).Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.Radius(RadiusFull), s.Background(s.Transparent), s.TextColor(Accent))
+		}, func() {
+			ui.Box().Style(
+				progressFillBase,
+				s.Width(func() s.Length { return s.Percent(float32(max(0, min(1, read()))) * 100) }),
+				ui.Animate(&ui.Transition{Animation: MotionFast, Width: true}),
+			)
+		})
 	})
 }
 
-type progressMotion struct {
-	from, to float32
-	at       time.Time
-}
-
-func (p *progressMotion) value(now time.Time) float32 {
-	t := min(float32(1), max(float32(0), float32(now.Sub(p.at))/float32(motionFast)))
-	return p.from + (p.to-p.from)*ui.EaseOut(t)
+func floatReader[F ui.FloatValue](v F) (float64, func() float64) {
+	switch x := any(v).(type) {
+	case float64:
+		return x, nil
+	case float32:
+		return float64(x), nil
+	case int:
+		return float64(x), nil
+	case func() float64:
+		return 0, x
+	case interface{ Get() float64 }:
+		return 0, x.Get
+	default:
+		rv := reflect.ValueOf(x)
+		if rv.Kind() == reflect.Int {
+			return float64(rv.Int()), nil
+		}
+		return rv.Float(), nil
+	}
 }
 
 func CardMotion(el ui.Element) ui.Element {
-	pose := ui.Pose{}
-	if el.Pressed() {
-		pose.Scale = 0.985
-	} else if el.Hovered() {
-		pose.Y = -2
-	}
-	return el.AnimatePose(pose, MotionSpring)
+	return el.Style(cardMotion)
 }
 
-func PopupMotion(c *ui.Context, el ui.Element) ui.Element {
-	return el.TransformOrigin(0.5, 0).Transition(popupTransition)
+func PopupMotion(el ui.Element) ui.Element {
+	return el.Style(popupMotion)
 }
 
 type DialogSize int
@@ -173,32 +218,20 @@ const (
 	DialogViewer DialogSize = -1
 )
 
-func Dialog(c *ui.Context, open *bool, size DialogSize, build func(back, panel ui.Element)) ui.Element {
-	return ui.DialogBase(c, open, func(back, panel ui.Element) {
-		back.Background(Backdrop)
-		width, height := c.Size()
-		panel.Width(min(W(float32(size)), width-48)).MaxHeight(min(640, height*.9)).Padding(24).Gap(16).Radius(RadiusL).
-			Background(Surface).Border(1, LineColor).Shadow(0, 8, 24, 0, Shadow)
+func Dialog(open *ui.Signal[bool], size DialogSize, build func(back, panel ui.Element)) ui.Element {
+	winSize := ui.Current().Size()
+	ui.DialogBase(open, func(back, panel ui.Element) {
+		back.Style(s.Background(Backdrop))
 		if size == DialogViewer {
-			panel.WidthPercent(90).MaxHeightPercent(90)
+			panel.Style(s.Width(s.Percent(90)), s.MaxHeight(s.Percent(90)), dialogPanelBase)
+		} else {
+			panel.Style(
+				s.Width(func() s.Length { return s.Px(min(W(float32(size)), max(0, winSize.Get().Width-48))) }),
+				s.MaxHeight(func() s.Length { return s.Px(min(640, winSize.Get().Height*.9)) }),
+				dialogPanelBase,
+			)
 		}
-		back.Transition(ui.ElementTransition{
-			Animation: &MotionMove,
-			Colors:    true,
-			Enter:     &ui.Motion{},
-			Exit:      &ui.Motion{},
-		})
-		// DialogBase creates the backdrop and panel together. Seed the panel's
-		// own motion so its entry still plays inside that new backdrop.
-		entered := ui.Local(panel, "dialog-entered", func() bool { return false })
-		if !*entered {
-			panel.Jump("dialog-entry", 0)
-			*entered = true
-		}
-		progress := panel.AnimateTo("dialog-entry", 1, LayoutAnimation(MotionMove))
-		panel.Translate(0, 10*(1-progress)).Transition(ui.ElementTransition{
-			Position: true, Size: true, Animation: &MotionMove,
-		})
 		build(back, panel)
 	})
+	return ui.Element{}
 }

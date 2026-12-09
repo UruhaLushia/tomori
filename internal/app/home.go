@@ -224,7 +224,7 @@ func (a *app) refreshHome() {
 		return
 	}
 	a.home.checkedAt = now
-	if a.page == pageHome && !a.home.metricsBusy && now.Sub(a.home.metricsAt) >= 3*time.Second {
+	if a.page.Peek() == pageHome && !a.home.metricsBusy && now.Sub(a.home.metricsAt) >= 3*time.Second {
 		a.home.metricsBusy = true
 		var pids []int
 		for _, session := range a.games {
@@ -247,6 +247,7 @@ func (a *app) refreshHome() {
 				}
 				a.home.launcherCPU, a.home.launcherMiB = launcherCPU, launcherMiB
 				a.home.gameCPU, a.home.gameMiB = gameCPU, gameMiB
+				a.bump(a.homeRev)
 			})
 		})
 	}
@@ -311,6 +312,8 @@ func (a *app) refreshHome() {
 				return
 			}
 			a.home.recent, a.home.loadedAt, a.home.cancel, a.home.mods = recent, time.Now(), nil, mods
+			a.bump(a.homeRev)
+			a.bump(a.instancesRev)
 		})
 	})
 }
@@ -462,6 +465,8 @@ func (a *app) recordPlayStarted(key string, session *gameSession) {
 	a.invalidatePlayHistory()
 	a.home.loadedAt = time.Time{}
 	a.saveConfig()
+	a.bump(a.homeRev)
+	a.bump(a.instancesRev)
 }
 
 func (a *app) recordPlayFinished(key string, session *gameSession) {
@@ -478,6 +483,8 @@ func (a *app) recordPlayFinished(key string, session *gameSession) {
 	a.invalidatePlayHistory()
 	a.home.loadedAt = time.Time{}
 	a.saveConfig()
+	a.bump(a.homeRev)
+	a.bump(a.instancesRev)
 }
 
 func (a *app) libraryStatistics() map[string]page.LibraryStatistics {

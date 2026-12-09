@@ -1,6 +1,7 @@
 package kit
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/UruhaLushia/tomori/internal/config"
@@ -16,10 +17,27 @@ const (
 	Caption                      // 11, muted
 	SectionText                  // 11, muted
 	Mono                         // 12, log font
-
 )
 
-var fontWeight = config.DefaultFontWeight
+var (
+	WeightVersion  = ui.NewSignal(0)
+	fontWeight     = config.DefaultFontWeight
+	textStyleMemos [7]*ui.Memo[s.Attr]
+)
+
+func init() {
+	for i := range textStyleMemos {
+		st := TextStyle(i)
+		textStyleMemos[i] = ui.NewMemo(func() s.Attr {
+			ScaleVersion.Get()
+			WeightVersion.Get()
+			if st == Mono {
+				FontsVersion.Get()
+			}
+			return textAttrAt(st, fontScale)
+		})
+	}
+}
 
 func SetFontWeight(value int) {
 	if value == 0 {
@@ -30,7 +48,7 @@ func SetFontWeight(value int) {
 	}
 	if fontWeight != value {
 		fontWeight = value
-		cachedTheme = nil
+		WeightVersion.Update(func(v int) int { return v + 1 })
 	}
 }
 
@@ -45,56 +63,90 @@ func weight(style TextStyle) int {
 	return min(900, fontWeight+offset)
 }
 
-func (style TextStyle) Apply(el ui.Element) ui.Element {
-	return el.FontSize(FontPx(style)).FontWeight(weight(style)).FixedLineHeight(LinePx(style))
-}
-
-func TextWidth(c *ui.Context, text string, style TextStyle) float32 {
-	w, _ := c.MeasureText(1<<20, ui.Span{Text: text, Size: FontPx(style), Weight: weight(style)})
-	return w
-}
-
-func Label(c *ui.Context, s string, style TextStyle) ui.Element {
-	t := style.Apply(ui.Text(c, s))
+func textAttrAt(style TextStyle, scale float32) s.Attr {
+	size := fontPxAt(style, scale)
+	w := s.Weight(weight(style))
+	lh := linePxAt(style, scale)
 	switch style {
-	case BodyMuted:
-		t.TextColor(Muted)
-	case Caption:
-		t.TextColor(Muted)
+	case BodyMuted, Caption:
+		return s.Of(s.FontSize(size), s.FontWeight(w), s.FixedLineHeight(lh), s.TextColor(Muted))
 	case Heading:
-		t.LetterSpacing(-.2)
+		return s.Of(s.FontSize(size), s.FontWeight(w), s.FixedLineHeight(lh), s.LetterSpacing(-.2))
 	case SectionText:
-		t.TextColor(Muted).LetterSpacing(.4)
+		return s.Of(s.FontSize(size), s.FontWeight(w), s.FixedLineHeight(lh), s.TextColor(Muted), s.LetterSpacing(.4))
 	case Mono:
-		t.Font(LogFont())
+		return s.Of(s.FontSize(size), s.FontWeight(w), s.FixedLineHeight(lh), s.Font(LogFont()))
+	default:
+		return s.Of(s.FontSize(size), s.FontWeight(w), s.FixedLineHeight(lh))
 	}
-	return t
 }
 
-func Line(c *ui.Context, s string, style TextStyle) ui.Element {
-	return Label(c, s, style).MinWidth(0).MaxLines(1).Ellipsis("…")
-}
-
-func TextLine(c *ui.Context, s string, style TextStyle) ui.Element {
-	return Line(c, s, style)
-}
-
-func Preheat(c *ui.Context, s string, size float32, log, strong bool) ui.Element {
-	t := ui.Text(c, s).FontSize(textSize(size)).FontWeight(weight(Body)).MaxLines(1)
-	if log {
-		t.Font(LogFont())
+func (style TextStyle) Attr() s.Attr {
+	if scaleOverride > 0 {
+		return textAttrAt(style, scaleOverride)
 	}
+	if int(style) >= 0 && int(style) < len(textStyleMemos) {
+		return s.Dynamic(textStyleMemos[style])
+	}
+	return s.Dynamic(func() s.Attr {
+		ScaleVersion.Get()
+		WeightVersion.Get()
+		return textAttrAt(style, fontScale)
+	})
+}
+
+func (style TextStyle) Apply(el ui.Element) ui.Element {
+	return el.Style(style.Attr())
+}
+
+func TextWidth(text string, style TextStyle) float32 {
+	return ui.Current().ShapeText(text, textAttrAt(style, activeFontScale()), 0).Width
+}
+
+func Label[V ui.StringValue](text V, style TextStyle) ui.Element {
+	return ui.Text(text).Style(style.Attr())
+}
+
+func Line[V ui.StringValue](text V, style TextStyle) ui.Element {
+	return Label(text, style).Style(s.MinWidth(0), s.MaxLines(1), s.Ellipsis("…"))
+}
+
+func TextLine[V ui.StringValue](text V, style TextStyle) ui.Element {
+	return Line(text, style)
+}
+
+func Preheat[V ui.StringValue](text V, size float32, log, strong bool) ui.Element {
+	wStyle := Body
 	if strong {
-		t.FontWeight(weight(Strong))
+		wStyle = Strong
 	}
-	return t
+	var fontAttr s.Attr
+	if log {
+		fontAttr = s.Font(func() string {
+			FontsVersion.Get()
+			return LogFont()
+		})
+	}
+	if scaleOverride > 0 {
+		return ui.Text(text).Style(s.FontSize(textSize(size)), s.FontWeight(s.Weight(weight(wStyle))), s.MaxLines(1), fontAttr)
+	}
+	return ui.Text(text).Style(
+		s.FontSize(func() float32 {
+			ScaleVersion.Get()
+			return textSize(size)
+		}),
+		s.FontWeight(func() s.Weight {
+			WeightVersion.Get()
+			return s.Weight(weight(wStyle))
+		}),
+		s.MaxLines(1),
+		fontAttr,
+	)
 }
 
-func TextArea(c *ui.Context, value *string, style TextStyle) ui.Element {
-	el := ui.TextArea(c, value).FontSize(FontPx(style)).FontWeight(weight(style)).FixedLineHeight(LinePx(style))
-	if style == Mono {
-		el.Font(LogFont())
-	}
+func TextArea(value *ui.Signal[string], style TextStyle) *ui.TextAreaElement {
+	el := ui.TextArea(value)
+	el.Style(style.Attr())
 	return el
 }
 

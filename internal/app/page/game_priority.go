@@ -29,16 +29,33 @@ func priorityLabel(value config.ProcessPriority, label func() string) string {
 	return label()
 }
 
-func processPriorityInput(c *ui.Context, value *config.ProcessPriority, save func()) {
-	options := []kit.SelectOption[config.ProcessPriority]{{Value: config.PriorityLow, Label: locales.Low()}, {Value: config.PriorityNormal, Label: locales.Normal()}, {Value: config.PriorityHigh, Label: locales.High()}}
-	if *value != config.PriorityLow && *value != config.PriorityNormal && *value != config.PriorityHigh {
-		for _, priority := range processPriorities {
-			if priority.value == *value {
-				options = append(options, kit.SelectOption[config.ProcessPriority]{Value: *value, Label: priorityLabel(*value, priority.label)})
-				break
+func processPriorityInput(cfg func() *config.Config, rev *ui.Signal[uint64], save func()) {
+	value, commit := bindReader(func() config.ProcessPriority {
+		readRev(rev)
+		return cfg().Game.ProcessPriority
+	}, func(v config.ProcessPriority) { cfg().Game.ProcessPriority = v }, save)
+
+	extra := ui.NewMemo(func() config.ProcessPriority {
+		v := value.Get()
+		if v != config.PriorityLow && v != config.PriorityNormal && v != config.PriorityHigh {
+			return v
+		}
+		return ""
+	})
+	ui.DynamicOn(extra.Get, func(extraVal config.ProcessPriority) {
+		options := []kit.SelectOption[config.ProcessPriority]{
+			{Value: config.PriorityLow, Label: locales.Low()},
+			{Value: config.PriorityNormal, Label: locales.Normal()},
+			{Value: config.PriorityHigh, Label: locales.High()},
+		}
+		if extraVal != "" {
+			for _, priority := range processPriorities {
+				if priority.value == extraVal {
+					options = append(options, kit.SelectOption[config.ProcessPriority]{Value: extraVal, Label: priorityLabel(extraVal, priority.label)})
+					break
+				}
 			}
 		}
-	}
-	c.Key("process-priority")
-	kit.SegmentedValues(c, value, options, save).Label(locales.ProcessPriority())
+		kit.SegmentedValues(value, options, commit).Key("process-priority").Label(locales.ProcessPriority())
+	})
 }

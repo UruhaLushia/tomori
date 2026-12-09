@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"path/filepath"
 	"strconv"
-	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/UruhaLushia/tomori/internal/instancecontent"
@@ -13,152 +13,181 @@ import (
 	"github.com/UruhaLushia/tomori/locales"
 )
 
-func mediaImage(c *ui.Context, file instancecontent.File, data InstancesData, actions InstancesActions, world bool) {
-	holder := ui.Box(c).Fill()
-	if holder.InView() && actions.LoadThumbnail != nil {
-		actions.LoadThumbnail(file)
-	}
-	if world && file.Path != "" && holder.InView() && actions.LoadWorld != nil {
-		actions.LoadWorld(file)
-	}
-	checked := ui.Local(holder, "media-checked", func() bool { return false })
-	if !*checked {
-		*checked = true
-		c.After(time.Millisecond)
-	}
+func mediaImage(file instancecontent.File, data func() InstancesData, actions InstancesActions, world bool) {
+	holder := ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill))
+	inView := holder.InView(ui.InViewOptions{})
+	ui.Watch(inView.Get, func(visible, _ bool) {
+		if !visible {
+			return
+		}
+		if actions.LoadThumbnail != nil {
+			actions.LoadThumbnail(file)
+		}
+		if world && file.Path != "" && actions.LoadWorld != nil {
+			actions.LoadWorld(file)
+		}
+	})
 	holder.Children(func() {
-		if bitmap := data.Content.Thumbnails[file.Cover]; bitmap != nil {
-			ui.Image(c, bitmap).Fill().Fit(ui.Cover).ContentTransition(kit.ImageMotion)
-		} else {
-			ui.Box(c).Fill().Center().Background(kit.AccentSoft).Children(func() {
+		ui.DynamicOn(func() *ui.Bitmap { return data().Content.Thumbnails[file.Cover] }, func(bitmap *ui.Bitmap) {
+			if bitmap != nil {
+				ui.Image(bitmap).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill)).ContentTransition(kit.ImageMotion)
+				return
+			}
+			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Background(kit.AccentSoft)).Children(func() {
 				icon := kit.Image
 				if world {
 					icon = kit.Cube
 				}
-				ui.Icon(c, icon).FontSize(20).TextColor(kit.AccentText)
+				ui.Icon(icon).Style(s.FontSize(20), s.TextColor(kit.AccentText))
 			})
-		}
+		})
 	})
 }
 
-func mediaViewport(c *ui.Context, el ui.Element) {
-	scroll := ui.Local(el, "media-scroll", func() ui.ScrollState { return ui.ScrollState{} })
-	el.TrackScroll(scroll)
-	previous := ui.Local(el, "media-offset", func() ui.Point { return ui.Point{X: -1, Y: -1} })
-	position := ui.Point{X: scroll.X, Y: scroll.Y}
-	if position != *previous {
-		*previous = position
-		c.After(time.Millisecond)
+func (p *Instances) contentFiles(data func() InstancesData, actions InstancesActions) {
+	world := p.tab.Peek() == "worlds"
+	label, subdir := locales.Screenshots(), "screenshots"
+	if world {
+		label, subdir = locales.Worlds(), "saves"
 	}
-}
-
-func (p *Instances) contentFiles(c *ui.Context, data InstancesData, actions InstancesActions) {
-	files, label, subdir := data.Content.Summary.Worlds, locales.Worlds(), "saves"
-	world := p.tab == "worlds"
-	if !world {
-		files, label, subdir = data.Content.Summary.Screenshots, locales.Screenshots(), "screenshots"
-	}
-	kit.Toolbar(c, func() {
-		kit.Label(c, fmt.Sprintf(locales.Message(), len(files), label), kit.Caption).Grow(1)
+	filesFn := func() []instancecontent.File {
 		if world {
-			p.worldImportMenu(c, data, actions)
+			return data().Content.Summary.Worlds
 		}
-		kit.IconButton(c, kit.Refresh, false, actions.RefreshContent).Label(locales.Refresh()).Tooltip(locales.Refresh()).Disabled(data.Content.Loading)
-		kit.IconButton(c, kit.Folder, false, func() { actions.Open(filepath.Join(data.Content.Root, subdir)) }).Label(locales.OpenFolder()).Tooltip(locales.OpenFolder())
+		return data().Content.Summary.Screenshots
+	}
+	kit.Toolbar(func() {
+		kit.Label(func() string { return fmt.Sprintf(locales.Message(), len(filesFn()), label) }, kit.Caption).Style(s.Grow(1))
+		if world {
+			p.worldImportMenu(data, actions)
+		}
+		kit.IconButton(kit.Refresh, false, actions.RefreshContent).Label(locales.Refresh()).Tooltip(locales.Refresh()).Disabled(func() bool { return data().Content.Loading })
+		kit.IconButton(kit.Folder, false, func() { actions.Open(filepath.Join(ui.Untrack(data).Content.Root, subdir)) }).Label(locales.OpenFolder()).Tooltip(locales.OpenFolder())
 	})
-	if data.Content.Error != "" {
-		kit.ErrorText(c, data.Content.Error)
-	}
-	if data.Content.Loading {
-		kit.Loading(c)
-		return
-	}
-	if len(files) == 0 {
-		icon := kit.Image
-		if world {
-			icon = kit.Cube
+	ui.Show(func() bool { return data().Content.Error != "" }, func() {
+		kit.ErrorText(func() string { return data().Content.Error })
+	})
+	ui.DynamicOn(func() int {
+		if data().Content.Loading {
+			return 0
 		}
-		kit.EmptyState(c, icon, locales.No()+label, "", nil)
-		return
-	}
-	if !world {
-		p.gallery.Key = func(i int) any { return files[i].Path }
-		p.gallery.Label = func(i int) string { return files[i].Name }
-		width := p.gallery.Bounds(c).W
-		cols := max(1, int((width+8)/(160+8)))
-		height := max(90, (width-float32(cols-1)*8)/float32(cols)*9/16)
-		if width == 0 {
-			c.After(0)
+		if len(filesFn()) == 0 {
+			return 1
 		}
-		grid := ui.GridView(c, &p.gallery, len(files), 160, height, func(i int) {
-			file := files[i]
-			button := ui.ButtonBase(c).Fill().Radius(kit.RadiusM).Clip().OnClick(func() { actions.Preview(file.Path) }).Label(locales.PreviewScreenshot() + file.Name)
-			button.Children(func() {
-				mediaImage(c, file, data, actions, false)
-				if button.Hovered() || button.FocusVisible() {
-					ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Padding(16, 8, 8, 8).Draw(func(p *ui.Painter, r ui.Rect) {
-						p.FillGradient(r, ui.LinearGradient{Angle: 180, From: ui.Transparent, To: kit.BackdropStrong}, 0)
-					}).Children(func() {
-						kit.Line(c, file.Modified.Format("2006-01-02 15:04"), kit.Caption).TextColor(kit.ImageInk)
+		return 2
+	}, func(state int) {
+		switch state {
+		case 0:
+			kit.Loading()
+		case 1:
+			icon := kit.Image
+			if world {
+				icon = kit.Cube
+			}
+			kit.EmptyState(icon, locales.No()+label, "", nil)
+		case 2:
+			if !world {
+				grid := ui.GridView(filesFn, func(f instancecontent.File) string { return f.Path }, func(file instancecontent.File, r ui.ListRow) {
+					r.Element().Style(s.Padding(0), s.Radius(kit.RadiusM))
+					hovered := ui.NewSignal(false)
+					button := ui.ButtonBase().Style(s.Width(s.Fill), s.Height(s.Fill), s.Radius(kit.RadiusM), s.Overflow(s.Clip)).
+						OnClick(func() { actions.Preview(file.Path) }).
+						OnHover(hovered.Set).
+						Label(locales.PreviewScreenshot() + file.Name)
+					button.Children(func() {
+						mediaImage(file, data, actions, false)
+						ui.Show(func() bool { return hovered.Get() || button.FocusVisible() }, func() {
+							ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0), s.Padding(16, 8, 8, 8)).Draw(func(p *ui.Painter, r ui.Rect) {
+								p.FillGradient(r, ui.LinearGradient{Angle: 180, From: s.Transparent, To: kit.BackdropStrong}, 0)
+							}).Children(func() {
+								kit.Line(file.Modified.Format("2006-01-02 15:04"), kit.Caption).Style(s.TextColor(kit.ImageInk))
+							})
+						})
 					})
-				}
-			})
-			screenshotContext(c, button, file, data.Busy, actions)
-		}).Grow(1).FillWidth()
-		kit.PresenceMotion(grid)
-		mediaViewport(c, grid)
-		return
-	}
-	c.Key("world-results")
-	list := kit.PresenceMotion(ui.List(c, &p.files, len(files))).Grow(1).FillWidth().MinHeight(0).Clip().ItemKey(func(i int) any { return files[i].Path }).Scrollbars(false).Rows(func(row ui.ListRow) {
-		c, file := row.Context, files[row.Index]
-		world := data.Content.Worlds[file.Path]
-		name, modified := file.Name, file.Modified
-		if world.Name != "" {
-			name = world.Name
-		}
-		if !world.LastPlayed.IsZero() {
-			modified = world.LastPlayed
-		}
-		worldRow := kit.RowButton(c, name, false, func() { p.worldPath = file.Path }).FillWidth().Height(kit.RowDoubleH()).Padding(0, 8).Gap(12).Radius(kit.RadiusM)
-		if worldRow.InView() && actions.LoadWorld != nil {
-			actions.LoadWorld(file)
-		}
-		worldRow.Children(func() {
-			kit.IconBadge(c, kit.Folder, 32)
-			ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-				kit.Line(c, name, kit.Strong)
-				meta := world.Version
-				if world.Valid {
-					meta = kit.MetaLine(meta, worldMode(world))
-				}
-				kit.Line(c, meta, kit.Caption)
-			})
-			ui.Row(c).Width(kit.W(104)).Shrink(0).Gap(8).AlignItems(ui.Center).Justify(ui.End).Children(func() {
-				if worldRow.Hovered() || worldRow.FocusVisible() {
-					kit.ContextMenuButton(c, worldRow, locales.WorldActions())
-				} else {
-					kit.Line(c, modified.Format("01-02 15:04"), kit.Caption)
-				}
-			})
-		})
-		kit.ContextMenu(c, worldRow, func(menu *kit.ContextActions) {
-			menu.Item(c, "details", locales.WorldDetails(), false, func() { p.worldPath = file.Path })
-			if world.HasSeed {
-				services := c.Services()
-				menu.Item(c, "seed", locales.CopySeed(), false, func() { services.WriteClipboard(strconv.FormatInt(world.Seed, 10)) })
+					screenshotContext(button, file, func() bool { return data().Busy }, actions)
+				}).CellSize(160, 90).ItemLabel(func(f instancecontent.File) string { return f.Name }).
+					Style(s.Padding(0), s.Gap(8), s.Grow(1), s.Width(s.Fill), s.MinHeight(0))
+				kit.PresenceMotion(grid.Element)
+				gridSize := grid.Size()
+				ui.Watch(func() float32 { return gridSize.Get().Width }, func(width, _ float32) {
+					if width <= 0 {
+						return
+					}
+					cols := max(1, int((width+8)/(160+8)))
+					height := max(90, (width-float32(cols-1)*8)/float32(cols)*9/16)
+					grid.CellSize(160, height)
+				})
+				return
 			}
-			menu.Item(c, "directory", locales.OpenFolder(), false, func() { actions.Open(file.Path) })
-			menu.Separator(c)
-			for _, option := range worldEditOptions(world, data.Busy || data.InstanceBusy) {
-				if option.mode == "delete" {
-					menu.Separator(c)
+			c := ui.Current()
+			list := ui.List(filesFn, func(f instancecontent.File) string { return f.Path }, func(file instancecontent.File, _ ui.ListRow) {
+				worldFn := func() instancecontent.World { return data().Content.Worlds[file.Path] }
+				nameFn := func() string {
+					if w := worldFn(); w.Name != "" {
+						return w.Name
+					}
+					return file.Name
 				}
-				menu.Item(c, option.mode, option.label, option.disabled, func() { p.editWorld(file, option.mode, actions) })
-			}
-		})
+				metaFn := func() string {
+					w := worldFn()
+					meta := w.Version
+					if w.Valid {
+						meta = kit.MetaLine(meta, worldMode(w))
+					}
+					return meta
+				}
+				modifiedFn := func() string {
+					w := worldFn()
+					m := file.Modified
+					if !w.LastPlayed.IsZero() {
+						m = w.LastPlayed
+					}
+					return m.Format("01-02 15:04")
+				}
+				hovered := ui.NewSignal(false)
+				worldRow := kit.RowButton(nameFn, false, func() { p.worldPath.Set(file.Path) }).
+					Style(s.Width(s.Fill), s.Height(kit.RowDoubleH()), s.Padding(0, 8), s.Gap(12), s.Radius(kit.RadiusM)).
+					OnHover(hovered.Set)
+				ui.Watch(worldRow.InView(ui.InViewOptions{}).Get, func(visible, _ bool) {
+					if visible && actions.LoadWorld != nil {
+						actions.LoadWorld(file)
+					}
+				})
+				worldRow.Children(func() {
+					kit.IconBadge(kit.Folder, 32)
+					ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+						kit.Line(nameFn, kit.Strong)
+						kit.Line(metaFn, kit.Caption)
+					})
+					ui.Row().Style(s.Width(kit.W(104)), s.NoShrink(true), s.Gap(8), s.Align(s.Center), s.Justify(s.End)).Children(func() {
+						ui.Show(func() bool { return hovered.Get() || worldRow.FocusVisible() }, func() {
+							kit.ContextMenuButton(worldRow, locales.WorldActions())
+						}, func() {
+							kit.Line(modifiedFn, kit.Caption)
+						})
+					})
+				})
+				kit.ContextMenu(worldRow, func(menu *kit.ContextActions) {
+					w := ui.Untrack(worldFn)
+					d := ui.Untrack(data)
+					menu.Item("details", locales.WorldDetails(), false, func() { p.worldPath.Set(file.Path) })
+					if w.HasSeed {
+						menu.Item("seed", locales.CopySeed(), false, func() { c.WriteClipboard(strconv.FormatInt(w.Seed, 10)) })
+					}
+					menu.Item("directory", locales.OpenFolder(), false, func() { actions.Open(file.Path) })
+					menu.Separator()
+					for _, option := range worldEditOptions(w, d.Busy || d.InstanceBusy) {
+						if option.mode == "delete" {
+							menu.Separator()
+						}
+						menu.Item(option.mode, option.label, option.disabled, func() { p.editWorld(file, option.mode, actions) })
+					}
+				})
+			}).RowHeight(kit.RowDoubleH()).Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0))
+			list.Scrollbars(false).Key("world-results")
+			kit.PresenceMotion(list.Element)
+		}
 	})
-	mediaViewport(c, list)
 }
 
 func worldMode(world instancecontent.World) string {
@@ -177,126 +206,226 @@ func worldMode(world instancecontent.World) string {
 	}
 }
 
-func (p *Instances) worldPreview(c *ui.Context, data InstancesData, actions InstancesActions) {
-	if p.worldPath == "" {
-		return
-	}
-	var file instancecontent.File
-	for _, candidate := range data.Content.Summary.Worlds {
-		if candidate.Path == p.worldPath {
-			file = candidate
-			break
+func (p *Instances) worldPreview(data func() InstancesData, actions InstancesActions) {
+	c := ui.Current()
+	fileFn := func() instancecontent.File {
+		path := p.worldPath.Get()
+		if path == "" {
+			return instancecontent.File{}
 		}
+		for _, candidate := range data().Content.Summary.Worlds {
+			if candidate.Path == path {
+				return candidate
+			}
+		}
+		return instancecontent.File{}
 	}
-	if file.Path == "" {
-		p.worldPath = ""
-		return
-	}
-	world, loaded := data.Content.Worlds[file.Path]
-	name := file.Name
-	if world.Name != "" {
-		name = world.Name
-	}
-	open, close := true, func() { p.worldPath = "" }
-	dialog := kit.Dialog(c, &open, kit.DialogS, func(back, panel ui.Element) {
+	ui.Watch(func() bool { return p.worldPath.Get() != "" && fileFn().Path == "" }, func(missing, _ bool) {
+		if missing {
+			p.worldPath.Set("")
+		}
+	})
+	closeFn := func() { p.worldPath.Set("") }
+	open := dialogOpen(func() bool { return p.worldPath.Get() != "" && fileFn().Path != "" }, closeFn)
+
+	kit.Dialog(open, kit.DialogS, func(_, panel ui.Element) {
 		panel.Children(func() {
-			kit.DialogHeader(c, locales.WorldDetails(), close)
-			ui.Row(c).FillWidth().Gap(16).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Size(64, 64).Radius(kit.RadiusM).Clip().Children(func() { mediaImage(c, file, data, actions, true) })
-				ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-					kit.Label(c, name, kit.Body).MaxLines(2).Ellipsis("…").Wrap()
-					kit.Label(c, file.Name, kit.Body).TextColor(kit.Muted).MaxLines(1).Ellipsis("…")
+			kit.DialogHeader(locales.WorldDetails(), closeFn)
+			worldFn := func() instancecontent.World {
+				return data().Content.Worlds[fileFn().Path]
+			}
+			ui.Row().Style(s.Width(s.Fill), s.Gap(16), s.Align(s.Center)).Children(func() {
+				ui.Box().Style(s.Width(64), s.Height(64), s.Radius(kit.RadiusM), s.Overflow(s.Clip)).Children(func() {
+					ui.DynamicOn(func() string { return fileFn().Path }, func(_ string) {
+						if f := ui.Untrack(fileFn); f.Path != "" {
+							mediaImage(f, data, actions, true)
+						}
+					})
+				})
+				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(4)).Children(func() {
+					kit.Label(func() string {
+						if w := worldFn(); w.Name != "" {
+							return w.Name
+						}
+						return fileFn().Name
+					}, kit.Body).Style(s.MaxLines(2), s.Ellipsis("…"), s.NoWrap(false))
+					kit.Line(func() string { return fileFn().Name }, kit.Body).Style(s.TextColor(kit.Muted))
 				})
 			})
-			if !loaded {
-				ui.Box(c).FillWidth().Height(80).Center().Children(func() { ui.Spinner(c) })
-			} else if world.Valid {
-				kit.Group(c, locales.WorldDetails(), func() {
-					kit.DetailRow(c, locales.GameVersion(), world.Version, nil)
-					kit.DetailRow(c, locales.GameMode(), worldMode(world), nil)
-					if world.HasSeed {
-						services, seed := c.Services(), strconv.FormatInt(world.Seed, 10)
-						kit.DetailRow(c, locales.Seed(), seed, func() {
-							kit.Button(c, locales.Copy(), func() { services.WriteClipboard(seed) })
+			ui.DynamicOn(func() struct {
+				loaded, valid, hasSeed bool
+				seed                   int64
+				version                string
+				mode                   int
+				hardcore               bool
+				lastPlayed             int64
+			} {
+				w, loaded := data().Content.Worlds[fileFn().Path]
+				return struct {
+					loaded, valid, hasSeed bool
+					seed                   int64
+					version                string
+					mode                   int
+					hardcore               bool
+					lastPlayed             int64
+				}{loaded, w.Valid, w.HasSeed, w.Seed, w.Version, w.Mode, w.Hardcore, w.LastPlayed.UnixNano()}
+			}, func(st struct {
+				loaded, valid, hasSeed bool
+				seed                   int64
+				version                string
+				mode                   int
+				hardcore               bool
+				lastPlayed             int64
+			}) {
+				if !st.loaded {
+					ui.Box().Style(s.Width(s.Fill), s.Height(80), s.Align(s.Center), s.Justify(s.Center)).Children(func() { ui.Spinner() })
+					return
+				}
+				if !st.valid {
+					kit.ErrorText(locales.CouldNotReadWorldDetails())
+					return
+				}
+				w := ui.Untrack(worldFn)
+				kit.Group(locales.WorldDetails(), func() {
+					kit.DetailRow(locales.GameVersion(), w.Version, nil)
+					kit.DetailRow(locales.GameMode(), worldMode(w), nil)
+					if w.HasSeed {
+						seed := strconv.FormatInt(w.Seed, 10)
+						kit.DetailRow(locales.Seed(), seed, func() {
+							kit.Button(locales.Copy(), func() { c.WriteClipboard(seed) })
 						})
 					}
-					if !world.LastPlayed.IsZero() {
-						kit.DetailRow(c, locales.LastPlayed(), world.LastPlayed.Local().Format("2006-01-02 15:04"), nil)
+					if !w.LastPlayed.IsZero() {
+						kit.DetailRow(locales.LastPlayed(), w.LastPlayed.Local().Format("2006-01-02 15:04"), nil)
 					}
 				})
-			} else {
-				kit.ErrorText(c, locales.CouldNotReadWorldDetails())
-			}
-			kit.DialogFooter(c, func() { p.worldMenu(c, file, world, data, actions) })
+			})
+			kit.DialogFooter(func() { p.worldMenu(fileFn, worldFn, data, actions) })
 		})
 	})
-	if dialog.Dismissed() {
-		close()
-	}
 }
 
-func (p *Instances) screenshotPreview(c *ui.Context, data InstancesData, actions InstancesActions) {
-	path := data.Content.PreviewPath
-	if path == "" {
-		return
-	}
-	files := data.Content.Summary.Screenshots
-	index := -1
-	for i, file := range files {
-		if file.Path == path {
-			index = i
-			break
+func (p *Instances) screenshotPreview(data func() InstancesData, actions InstancesActions) {
+	indexFn := func() int {
+		d := data().Content
+		if d.PreviewPath == "" {
+			return -1
 		}
-	}
-	if index < 0 {
-		return
-	}
-	file := files[index]
-	step := func(offset int) {
-		if next := index + offset; index >= 0 && next >= 0 && next < len(files) {
-			actions.Preview(files[next].Path)
+		for i, file := range d.Summary.Screenshots {
+			if file.Path == d.PreviewPath {
+				return i
+			}
 		}
+		return -1
 	}
-	open := true
-	dialog := kit.Dialog(c, &open, kit.DialogViewer, func(back, panel ui.Element) {
-		back.Background(kit.BackdropStrong)
-		panel.Height(720).MaxHeightPercent(90)
-		panel.OnShortcut(0, ui.KeyLeft, func() { step(-1) }).OnShortcut(0, ui.KeyRight, func() { step(1) }).
-			OnShortcut(0, ui.KeyHome, func() { actions.Preview(files[0].Path) }).OnShortcut(0, ui.KeyEnd, func() { actions.Preview(files[len(files)-1].Path) })
-		if !data.Busy {
-			panel.OnShortcut(ui.Cmd, ui.KeyS, func() { actions.EditScreenshot(file, "export") }).
-				OnShortcut(0, ui.KeyDelete, func() { actions.EditScreenshot(file, "delete") })
+	open := dialogOpen(func() bool { return indexFn() >= 0 }, actions.ClosePreview)
+
+	kit.Dialog(open, kit.DialogViewer, func(back, panel ui.Element) {
+		back.Style(s.Background(kit.BackdropStrong))
+		panel.Style(s.Height(720), s.MaxHeight(s.Percent(90)))
+		step := func(offset int) {
+			d := ui.Untrack(data).Content
+			files := d.Summary.Screenshots
+			idx := -1
+			for i, file := range files {
+				if file.Path == d.PreviewPath {
+					idx = i
+					break
+				}
+			}
+			if next := idx + offset; idx >= 0 && next >= 0 && next < len(files) {
+				actions.Preview(files[next].Path)
+			}
 		}
+		currentFile := func() (instancecontent.File, bool) {
+			d := ui.Untrack(data).Content
+			for _, file := range d.Summary.Screenshots {
+				if file.Path == d.PreviewPath {
+					return file, true
+				}
+			}
+			return instancecontent.File{}, false
+		}
+		panel.OnShortcut(0, ui.KeyLeft, func() { step(-1) }).
+			OnShortcut(0, ui.KeyRight, func() { step(1) }).
+			OnShortcut(0, ui.KeyHome, func() {
+				if files := ui.Untrack(data).Content.Summary.Screenshots; len(files) > 0 {
+					actions.Preview(files[0].Path)
+				}
+			}).
+			OnShortcut(0, ui.KeyEnd, func() {
+				if files := ui.Untrack(data).Content.Summary.Screenshots; len(files) > 0 {
+					actions.Preview(files[len(files)-1].Path)
+				}
+			}).
+			OnShortcut(ui.Cmd, ui.KeyS, func() {
+				if ui.Untrack(data).Busy {
+					return
+				}
+				if file, ok := currentFile(); ok {
+					actions.EditScreenshot(file, "export")
+				}
+			}).
+			OnShortcut(0, ui.KeyDelete, func() {
+				if ui.Untrack(data).Busy {
+					return
+				}
+				if file, ok := currentFile(); ok {
+					actions.EditScreenshot(file, "delete")
+				}
+			})
+
 		panel.Children(func() {
-			ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-				kit.Label(c, filepath.Base(path), kit.Body).Grow(1).MinWidth(0).MaxLines(1).Ellipsis("…")
-				kit.IconButton(c, kit.Close, false, actions.ClosePreview).Label(locales.CloseScreenshotPreview())
+			ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Center)).Children(func() {
+				kit.Line(func() string { return filepath.Base(data().Content.PreviewPath) }, kit.Body).Style(s.Grow(1))
+				kit.IconButton(kit.Close, false, actions.ClosePreview).Label(locales.CloseScreenshotPreview())
 			})
-			ui.Box(c).Grow(1).FillWidth().MinHeight(0).Radius(kit.RadiusM).Clip().Background(kit.InsetColor).Children(func() {
-				bitmap := data.Content.Preview
-				if bitmap == nil {
-					bitmap = data.Content.Thumbnails[path]
-				}
-				if bitmap != nil {
-					ui.Image(c, bitmap).Fill().Fit(ui.Contain).ContentTransition(kit.ImageMotion)
-				}
-				if data.Content.PreviewLoading {
-					ui.Box(c).Absolute().Right(12).Bottom(12).Padding(8).Radius(kit.RadiusM).Background(kit.Surface).Children(func() { ui.Spinner(c).Size(16, 16) })
-				}
-				if data.Content.PreviewError != "" {
-					ui.Box(c).Fill().Center().Children(func() { kit.ErrorText(c, data.Content.PreviewError) })
-				}
+			ui.Box().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0), s.Radius(kit.RadiusM), s.Overflow(s.Clip), s.Background(kit.InsetColor)).Children(func() {
+				ui.DynamicOn(func() *ui.Bitmap {
+					d := data().Content
+					if d.Preview != nil {
+						return d.Preview
+					}
+					return d.Thumbnails[d.PreviewPath]
+				}, func(bitmap *ui.Bitmap) {
+					if bitmap != nil {
+						ui.Image(bitmap).Fit(ui.Contain).Style(s.Width(s.Fill), s.Height(s.Fill)).ContentTransition(kit.ImageMotion)
+					}
+				})
+				ui.Show(func() bool { return data().Content.PreviewLoading }, func() {
+					ui.Box().Style(s.Position(s.Absolute), s.Right(12), s.Bottom(12), s.Padding(8), s.Radius(kit.RadiusM), s.Background(kit.Surface)).Children(func() {
+						ui.Spinner().Style(s.Width(16), s.Height(16))
+					})
+				})
+				ui.Show(func() bool { return data().Content.PreviewError != "" }, func() {
+					ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+						kit.ErrorText(func() string { return data().Content.PreviewError })
+					})
+				})
 			})
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				kit.IconButton(c, kit.ArrowLeft, false, func() { step(-1) }).Label(locales.PreviousScreenshot()).Disabled(index <= 0)
-				kit.Label(c, fmt.Sprintf("%d / %d", index+1, len(files)), kit.Caption)
-				kit.IconButton(c, kit.ArrowRight, false, func() { step(1) }).Label(locales.NextScreenshot()).Disabled(index < 0 || index >= len(files)-1)
-				ui.Spacer(c)
-				screenshotMenu(c, file, data.Busy, actions)
+			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+				kit.IconButton(kit.ArrowLeft, false, func() { step(-1) }).Label(locales.PreviousScreenshot()).Disabled(func() bool { return indexFn() <= 0 })
+				kit.Label(func() string {
+					idx := indexFn()
+					n := len(data().Content.Summary.Screenshots)
+					return fmt.Sprintf("%d / %d", idx+1, n)
+				}, kit.Caption)
+				kit.IconButton(kit.ArrowRight, false, func() { step(1) }).Label(locales.NextScreenshot()).Disabled(func() bool {
+					idx := indexFn()
+					n := len(data().Content.Summary.Screenshots)
+					return idx < 0 || idx >= n-1
+				})
+				ui.Spacer()
+				fileFn := func() instancecontent.File {
+					idx := indexFn()
+					files := data().Content.Summary.Screenshots
+					if idx >= 0 && idx < len(files) {
+						return files[idx]
+					}
+					return instancecontent.File{}
+				}
+				screenshotMenu(fileFn, func() bool { return data().Busy }, actions)
 			})
 		})
 	})
-	if dialog.Dismissed() {
-		actions.ClosePreview()
-	}
 }

@@ -22,13 +22,16 @@ func (a *app) loadMemory() {
 						a.logf(locales.MemoryReadFailed(), err)
 					}
 					a.memoryError = locales.FailedToReadMemoryInformation()
+					a.bump(a.memoryRev)
 					return
 				}
 				a.memory, a.memoryError = memory, ""
 				if a.cfg.Game.MemoryMiB > memory.TotalMiB {
 					a.cfg.Game.MemoryMiB = memory.TotalMiB
 					a.saveConfig()
+					a.bump(a.cfgRev)
 				}
+				a.bump(a.memoryRev)
 			})
 			select {
 			case <-a.ctx.Done():

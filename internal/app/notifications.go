@@ -40,6 +40,10 @@ func (a *app) notifyInstalled(source, name, key string) {
 }
 
 func (a *app) enqueueNotice(t ui.Toast) {
+	if a.toastCtx != nil {
+		a.toastCtx.AddToast(t)
+		return
+	}
 	for i := range a.notices {
 		if a.notices[i].ID == t.ID {
 			a.notices[i] = t
@@ -51,6 +55,17 @@ func (a *app) enqueueNotice(t ui.Toast) {
 		a.notices = a.notices[:2]
 	}
 	a.notices = append(a.notices, t)
+}
+
+func (a *app) flushNotices() {
+	if a.toastCtx == nil || len(a.notices) == 0 {
+		return
+	}
+	for _, notice := range a.notices {
+		a.toastCtx.AddToast(notice)
+	}
+	clear(a.notices)
+	a.notices = a.notices[:0]
 }
 
 func (a *app) notifyError(title string, err error) {
@@ -121,15 +136,15 @@ func failureReason(err error) string {
 	}
 }
 
-func (a *app) notificationsView(c *ui.Context) {
-	for _, notice := range a.notices {
-		c.AddToast(notice)
-	}
-	clear(a.notices)
-	a.notices = a.notices[:0]
-	bottom := kit.Pad(c) + 12
-	if a.page == pageHome {
-		bottom += kit.H(64, kit.Strong, kit.Caption)
-	}
-	kit.ToastViewport(c, bottom)
+func (a *app) notificationsView() {
+	ui.DynamicOn(func() float32 {
+		kit.ScaleVersion.Get()
+		bottom := kit.Pad() + 12
+		if a.page.Get() == pageHome {
+			bottom += kit.H(64, kit.Strong, kit.Caption)
+		}
+		return bottom
+	}, func(bottom float32) {
+		kit.ToastViewport(bottom)
+	})
 }

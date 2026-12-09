@@ -3,9 +3,11 @@ package page
 import (
 	"fmt"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/UruhaLushia/tomori/internal/kit"
@@ -13,17 +15,22 @@ import (
 	"github.com/UruhaLushia/tomori/locales"
 )
 
+type logListItem struct {
+	key  int
+	line LogLine
+}
+
 type Logs struct {
-	list, historyList                    ui.ListState
-	query, level                         string
-	historyOpen                          bool
-	live                                 int
+	query, debouncedQuery, level         *ui.Signal[string]
+	historyOpen                          *ui.Signal[bool]
+	live                                 *ui.Signal[int]
 	frozen                               []LogLine
 	frozenRevision                       uint64
 	filterQuery, filterLevel, filterFile string
 	filterRevision                       uint64
 	filterStart, filterLength            int
-	filtered                             []int
+	filtered                             []logListItem
+	debounceCancel                       func()
 }
 
 type LogHistoryData struct {
@@ -47,114 +54,207 @@ type LogsActions struct {
 	Choose                        func(string)
 }
 
-func (p *Logs) View(c *ui.Context, data LogsData, actions LogsActions) {
-	lines, start, revision := data.Lines, data.Start, data.Revision
-	if data.History.File != "" {
-		lines, start, revision = data.History.Lines, 0, data.History.Revision
-	} else if p.live == 1 {
-		lines, start, revision = p.frozen, 0, p.frozenRevision
+func (p *Logs) init() {
+	if p.query == nil {
+		p.query = ui.NewSignal("")
+		p.debouncedQuery = ui.NewSignal("")
+		p.level = ui.NewSignal("")
+		p.historyOpen = ui.NewSignal(false)
+		p.live = ui.NewSignal(0)
 	}
-	ui.Column(c).Fill().MinWidth(0).MinHeight(0).Gap(kit.Gap(c)).Children(func() {
+}
+
+func (p *Logs) Reset() {
+	if p.debounceCancel != nil {
+		p.debounceCancel()
+		p.debounceCancel = nil
+	}
+	p.frozen, p.frozenRevision = nil, 0
+	p.filterQuery, p.filterLevel, p.filterFile = "", "", ""
+	p.filterRevision, p.filterStart, p.filterLength, p.filtered = 0, 0, 0, nil
+	if p.query == nil {
+		return
+	}
+	p.query.Set("")
+	p.debouncedQuery.Set("")
+	p.level.Set("")
+	p.historyOpen.Set(false)
+	p.live.Set(0)
+}
+
+func (p *Logs) View(data func() LogsData, actions LogsActions) {
+	p.init()
+	c := ui.Current()
+	ui.Watch(p.query.Get, func(q, prev string) {
+		if q == prev {
+			return
+		}
+		if p.debounceCancel != nil {
+			p.debounceCancel()
+			p.debounceCancel = nil
+		}
+		if q == "" {
+			p.debouncedQuery.Set("")
+			return
+		}
+		p.debounceCancel = c.After(80*time.Millisecond, func() {
+			p.debounceCancel = nil
+			p.debouncedQuery.Set(q)
+		})
+	})
+	ui.OnCleanup(func() {
+		if p.debounceCancel != nil {
+			p.debounceCancel()
+			p.debounceCancel = nil
+		}
+	})
+
+	activeSource := func() (lines []LogLine, start int, revision uint64, file string) {
+		d := data()
+		if d.History.File != "" {
+			return d.History.Lines, 0, d.History.Revision, d.History.File
+		}
+		if p.live.Get() == 1 {
+			return p.frozen, 0, p.frozenRevision, ""
+		}
+		return d.Lines, d.Start, d.Revision, ""
+	}
+	filteredItems := func() []logListItem {
+		lines, start, revision, file := activeSource()
+		return p.filter(lines, start, revision, file, p.debouncedQuery.Get(), p.level.Get())
+	}
+
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0), s.Gap(kit.Gap())).Children(func() {
 		title := locales.Logs()
 		if actions.Tabs != nil {
 			title = locales.More()
 		}
-		kit.PageHeader(c, title, "", actions.Tabs, func() {
-			kit.Button(c, locales.History(), func() { p.historyOpen = true; actions.Refresh() })
-			kit.Button(c, locales.Diagnose(), actions.Analyze).Disabled(data.History.Loading || len(lines) == 0)
-			kit.Button(c, locales.ClearView(), actions.Clear).Disabled(data.History.File != "")
-			kit.IconButton(c, kit.Folder, false, actions.OpenDirectory).Label(locales.OpenFolder()).Tooltip(locales.OpenFolder())
+		kit.PageHeader(title, "", actions.Tabs, func() {
+			kit.Button(locales.History(), func() {
+				p.historyOpen.Set(true)
+				actions.Refresh()
+			})
+			kit.Button(locales.Diagnose(), actions.Analyze).Disabled(func() bool {
+				d := data()
+				lines, _, _, _ := activeSource()
+				return d.History.Loading || len(lines) == 0
+			})
+			kit.Button(locales.ClearView(), actions.Clear).Disabled(func() bool { return data().History.File != "" })
+			kit.IconButton(kit.Folder, false, actions.OpenDirectory).Label(locales.OpenFolder()).Tooltip(locales.OpenFolder())
 		})
-		kit.Toolbar(c, func() {
-			kit.SearchInput(c, &p.query, locales.SearchLogs()).Grow(1).Basis(160)
-			level := locales.AllLevels()
-			if p.level != "" {
-				level = p.level
-			}
-			kit.FilterSelect(c, &p.level, level, []kit.SelectOption[string]{
+		kit.Toolbar(func() {
+			kit.SearchInput(p.query, locales.SearchLogs()).Style(s.Grow(1), s.Basis(160))
+			kit.FilterSelect(p.level, func() string {
+				if lvl := p.level.Get(); lvl != "" {
+					return lvl
+				}
+				return locales.AllLevels()
+			}, []kit.SelectOption[string]{
 				{Value: "", Label: locales.AllLevels()}, {Value: "ERROR", Label: "ERROR / FATAL"},
 				{Value: "WARN", Label: "WARN"}, {Value: "INFO", Label: "INFO"},
 				{Value: "DEBUG", Label: "DEBUG"}, {Value: "TRACE", Label: "TRACE"},
 			}, 160, nil)
-			if data.History.File == "" {
-				kit.Segmented(c, &p.live, locales.Live(), locales.Pause()).OnChange(func() {
-					if p.live == 1 {
-						p.frozen = make([]LogLine, len(data.Lines))
-						for i := range data.Lines {
-							p.frozen[i] = data.Lines[(data.Start+i)%len(data.Lines)]
+			ui.Show(func() bool { return data().History.File == "" }, func() {
+				kit.Segmented(p.live, locales.Live(), locales.Pause()).OnChange(func() {
+					if p.live.Peek() == 1 {
+						d := ui.Untrack(data)
+						p.frozen = make([]LogLine, len(d.Lines))
+						for i := range d.Lines {
+							p.frozen[i] = d.Lines[(d.Start+i)%len(d.Lines)]
 						}
-						p.frozenRevision = data.Revision
+						p.frozenRevision = d.Revision
 					} else {
 						p.frozen = nil
 					}
 					p.filterLength = -1
 				})
-			} else {
-				kit.Line(c, data.History.File, kit.Caption).MaxWidth(200)
-				kit.Ghost(c, locales.BackToLive(), func() { p.live = 0; p.frozen = nil; actions.Choose("") })
-			}
-		})
-		if data.History.Error != "" {
-			kit.ErrorText(c, data.History.Error)
-		}
-		p.filter(lines, start, revision, data.History.File)
-		p.list.FollowEnd = data.History.File == "" && p.live == 0
-		p.list.FollowAnimation = &kit.MotionFast
-		kit.Inset(c, ui.Column(c)).Grow(1).FillWidth().MinHeight(0).Margin(0, 0, kit.Pad(c), 0).Children(func() {
-			if data.History.Loading {
-				kit.Loading(c)
-				return
-			}
-			if len(p.filtered) == 0 {
-				kit.EmptyState(c, kit.List, locales.NoMatchingLogs(), locales.TryAnotherLevelOrSearchTerm(), nil)
-				return
-			}
-			c.Key("log-results")
-			ui.List(c, &p.list, len(p.filtered)).Grow(1).FillWidth().MinHeight(0).Padding(8, 12).
-				ItemKey(func(i int) any { return start + p.filtered[i] }).Scrollbars(false).Rows(func(item ui.ListRow) {
-				c := item.Context
-				l := lines[(start+p.filtered[item.Index])%len(lines)]
-				row := ui.Row(c).FillWidth().MinHeight(kit.H(20, kit.Mono)).Gap(12).AlignItems(ui.Start)
-				if l.Level == "ERROR" || l.Level == "FATAL" {
-					row.Background(kit.RedSoft)
-				}
-				row.Children(func() {
-					kit.Line(c, l.Clock, kit.Mono).Width(64).Shrink(0).TextColor(kit.Muted)
-					kit.LogLevel(c, l.Level, logColor(l.Level)).Width(40).Shrink(0)
-					kit.Line(c, l.Source, kit.Mono).Width(96).Shrink(0).TextColor(kit.Muted)
-					kit.Label(c, l.Message, kit.Mono).Grow(1).Basis(0).MinWidth(0).Wrap().Selectable()
+			}, func() {
+				kit.Line(func() string { return data().History.File }, kit.Caption).Style(s.MaxWidth(200))
+				kit.Ghost(locales.BackToLive(), func() {
+					p.live.Set(0)
+					p.frozen = nil
+					actions.Choose("")
 				})
-				services := c.Services()
-				kit.ContextMenu(c, row, func(menu *kit.ContextActions) {
-					menu.Item(c, "copy", locales.Copy(), false, func() { services.WriteClipboard(l.Clock + " [" + l.Level + "] " + l.Source + " · " + l.Message) })
+			})
+		})
+		ui.Show(func() bool { return data().History.Error != "" }, func() {
+			kit.ErrorText(func() string { return data().History.Error })
+		})
+		kit.Inset(ui.Column()).Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0), s.Margin(0, 0, kit.Pad(), 0)).Children(func() {
+			ui.Show(func() bool { return data().History.Loading }, func() {
+				kit.Loading()
+			}, func() {
+				ui.Show(func() bool { return len(filteredItems()) == 0 }, func() {
+					kit.EmptyState(kit.List, locales.NoMatchingLogs(), locales.TryAnotherLevelOrSearchTerm(), nil)
+				}, func() {
+					ui.DynamicOn(func() struct {
+						follow             bool
+						query, level, file string
+					} {
+						d := data()
+						return struct {
+							follow             bool
+							query, level, file string
+						}{
+							follow: d.History.File == "" && p.live.Get() == 0,
+							query:  p.debouncedQuery.Get(),
+							level:  p.level.Get(),
+							file:   d.History.File,
+						}
+					}, func(mode struct {
+						follow             bool
+						query, level, file string
+					}) {
+						list := ui.List(filteredItems, func(it logListItem) int { return it.key }, func(it logListItem, _ ui.ListRow) {
+							l := it.line
+							var bg s.Attr
+							if l.Level == "ERROR" || l.Level == "FATAL" {
+								bg = s.Background(kit.RedSoft)
+							}
+							row := ui.Row().Style(s.Width(s.Fill), s.MinHeight(kit.H(20, kit.Mono)), s.Gap(12), s.Align(s.Start), bg)
+							row.Children(func() {
+								kit.Line(l.Clock, kit.Mono).Style(s.Width(64), s.NoShrink(true), s.TextColor(kit.Muted))
+								kit.LogLevel(l.Level, logColor(l.Level)).Style(s.Width(40), s.NoShrink(true))
+								kit.Line(l.Source, kit.Mono).Style(s.Width(96), s.NoShrink(true), s.TextColor(kit.Muted))
+								kit.Label(l.Message, kit.Mono).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.NoWrap(false)).Selectable()
+							})
+							kit.ContextMenu(row, func(menu *kit.ContextActions) {
+								menu.Item("copy", locales.Copy(), false, func() {
+									c.WriteClipboard(l.Clock + " [" + l.Level + "] " + l.Source + " · " + l.Message)
+								})
+							})
+						})
+						if mode.follow {
+							list.FollowEnd().FollowAnimation(kit.MotionFast)
+						}
+						list.Key("log-results").Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0), s.Padding(8, 12)).Scrollbars(false)
+					})
 				})
 			})
 		})
 	})
-	p.history(c, data.History, actions)
+	p.history(data, actions)
 }
 
-func (p *Logs) filter(lines []LogLine, start int, revision uint64, file string) {
-	if p.filterRevision == revision && p.filterStart == start && p.filterLength == len(lines) && p.filterQuery == p.query && p.filterLevel == p.level && p.filterFile == file {
-		return
+func (p *Logs) filter(lines []LogLine, start int, revision uint64, file, rawQuery, level string) []logListItem {
+	if p.filterRevision == revision && p.filterStart == start && p.filterLength == len(lines) && p.filterQuery == rawQuery && p.filterLevel == level && p.filterFile == file {
+		return p.filtered
 	}
-	if p.filterQuery != p.query || p.filterLevel != p.level || p.filterFile != file {
-		p.list = ui.ListState{}
-	}
-	p.filterQuery, p.filterLevel, p.filterFile = p.query, p.level, file
+	p.filterQuery, p.filterLevel, p.filterFile = rawQuery, level, file
 	p.filterRevision, p.filterStart, p.filterLength = revision, start, len(lines)
 	p.filtered = p.filtered[:0]
-	query := []rune(strings.ToLower(strings.TrimSpace(p.query)))
+	query := []rune(strings.ToLower(strings.TrimSpace(rawQuery)))
 	for i := range lines {
 		line := lines[(start+i)%len(lines)]
-		if p.level != "" && p.level != line.Level && (p.level != "ERROR" || line.Level != "FATAL") {
+		if level != "" && level != line.Level && (level != "ERROR" || line.Level != "FATAL") {
 			continue
 		}
 		if len(query) != 0 && !containsLogText(line.Message, query) && !containsLogText(line.Source, query) {
 			continue
 		}
-		p.filtered = append(p.filtered, i)
+		p.filtered = append(p.filtered, logListItem{key: start + i, line: line})
 	}
+	return p.filtered
 }
 
 func containsLogText(text string, query []rune) bool {
@@ -178,41 +278,38 @@ func containsLogText(text string, query []rune) bool {
 	return false
 }
 
-func (p *Logs) history(c *ui.Context, data LogHistoryData, actions LogsActions) {
-	if !p.historyOpen {
-		return
-	}
-	dialog := kit.Dialog(c, &p.historyOpen, kit.DialogM, func(back, panel ui.Element) {
-		panel.Height(420).Children(func() {
-			kit.DialogHeader(c, locales.LogHistory(), func() { p.historyOpen = false })
-			if data.Listing {
-				ui.Box(c).FillWidth().Grow(1).Center().Children(func() { ui.Spinner(c) })
-			} else {
-				ui.List(c, &p.historyList, len(data.Files)).Grow(1).FillWidth().Padding(0, kit.ScrollbarGutter, 0, 0).
-					ItemKey(func(i int) any { return data.Files[i].Name }).Scrollbars(false).Rows(func(row ui.ListRow) {
-					c, file := row.Context, data.Files[row.Index]
-					button := kit.RowButton(c, "", false, func() { p.historyOpen = false; actions.Choose(file.Name) }).FillWidth().Padding(12, 8)
+func (p *Logs) history(data func() LogsData, actions LogsActions) {
+	kit.Dialog(p.historyOpen, kit.DialogM, func(back, panel ui.Element) {
+		panel.Style(s.Height(420)).Children(func() {
+			kit.DialogHeader(locales.LogHistory(), func() { p.historyOpen.Set(false) })
+			ui.Show(func() bool { return data().History.Listing }, func() {
+				ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.Align(s.Center), s.Justify(s.Center)).Children(func() { ui.Spinner() })
+			}, func() {
+				ui.List(func() []logstore.HistoryFile { return data().History.Files }, func(f logstore.HistoryFile) string { return f.Name }, func(file logstore.HistoryFile, _ ui.ListRow) {
+					button := kit.RowButton("", false, func() {
+						p.historyOpen.Set(false)
+						actions.Choose(file.Name)
+					}).Style(s.Width(s.Fill), s.Padding(12, 8))
 					button.Children(func() {
-						ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-							kit.Line(c, file.Name, kit.Caption)
-							kit.Label(c, fmt.Sprintf("%s · %.1f MiB", file.Modified.Format("2006-01-02 15:04"), float64(file.Size)/(1<<20)), kit.Caption)
+						ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(4)).Children(func() {
+							kit.Line(file.Name, kit.Caption)
+							kit.Label(fmt.Sprintf("%s · %.1f MiB", file.Modified.Format("2006-01-02 15:04"), float64(file.Size)/(1<<20)), kit.Caption)
 						})
-						ui.Icon(c, kit.ChevronRight).FontSize(12).TextColor(kit.Muted)
+						ui.Icon(kit.ChevronRight).Style(s.FontSize(12), s.TextColor(kit.Muted))
 					})
-				})
-			}
-			if data.Error != "" {
-				kit.ErrorText(c, data.Error)
-			}
-			kit.DialogFooter(c, func() { kit.Button(c, locales.Refresh(), actions.Refresh).Disabled(data.Listing) })
+				}).Style(s.Grow(1), s.Width(s.Fill), s.Padding(0, kit.ScrollbarGutter, 0, 0)).Scrollbars(false)
+			})
+			ui.Show(func() bool { return data().History.Error != "" }, func() {
+				kit.ErrorText(func() string { return data().History.Error })
+			})
+			kit.DialogFooter(func() {
+				kit.Button(locales.Refresh(), actions.Refresh).Disabled(func() bool { return data().History.Listing })
+			})
 		})
 	})
-	if dialog.Dismissed() {
-		p.historyOpen = false
-	}
 }
 
-func logColor(level string) ui.Color {
+func logColor(level string) s.Color {
 	switch level {
 	case "ERROR", "FATAL":
 		return kit.Red

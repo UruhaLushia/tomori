@@ -21,6 +21,9 @@ func (a *app) selectAccount(id string) {
 			a.cfg.Accounts.Selected = id
 			a.accountError = ""
 			a.saveConfig()
+			a.bump(a.accountsRev)
+			a.bump(a.homeRev)
+			a.bump(a.cfgRev)
 			return
 		}
 	}
@@ -37,6 +40,9 @@ func (a *app) removeAccount(id string) {
 	}
 	a.accountError = ""
 	a.saveConfig()
+	a.bump(a.accountsRev)
+	a.bump(a.homeRev)
+	a.bump(a.cfgRev)
 }
 
 func (a *app) addOffline(name string) bool {
@@ -46,11 +52,15 @@ func (a *app) addOffline(name string) bool {
 	identity, err := account.NewOffline(name)
 	if err != nil {
 		a.accountError = err.Error()
+		a.bump(a.accountsRev)
 		return false
 	}
 	a.putAccount(identity, true)
 	a.accountError = ""
 	a.saveConfig()
+	a.bump(a.accountsRev)
+	a.bump(a.homeRev)
+	a.bump(a.cfgRev)
 	a.notify(locales.AccountAdded(), identity.Name, false)
 	a.resumePendingLaunch()
 	return true
@@ -67,6 +77,8 @@ func (a *app) putAccount(identity account.Account, selectIt bool) {
 		a.cfg.Accounts.Selected = identity.ID
 	}
 	a.loadAccountAvatar(identity)
+	a.bump(a.accountsRev)
+	a.bump(a.homeRev)
 }
 
 func (a *app) beginAuth() (context.Context, uint64) {
@@ -75,13 +87,16 @@ func (a *app) beginAuth() (context.Context, uint64) {
 	a.authCancel = cancel
 	a.authBusy, a.accountError, a.authStatus = true, "", locales.Connecting()
 	a.authCode, a.authURL = "", ""
+	a.bump(a.accountsRev)
+	a.bump(a.homeRev)
 	return ctx, a.authID
 }
 
-func (a *app) loginMicrosoft(services ui.Services) {
+func (a *app) loginMicrosoft() {
 	if a.preparingGames() || a.authBusy {
 		return
 	}
+	c := ui.Current()
 	clientID := strings.TrimSpace(account.DefaultClientID)
 	proxy, budget := a.cfg.Download.Proxy, a.downloadBudget
 	ctx, token := a.beginAuth()
@@ -96,8 +111,11 @@ func (a *app) loginMicrosoft(services ui.Services) {
 		a.win.Update(func() {
 			if token == a.authID && ctx.Err() == nil {
 				a.authCode, a.authURL, a.authStatus = code.UserCode, code.VerificationURI, locales.WaitingForBrowserAuthorization()
-				services.WriteClipboard(code.UserCode)
-				services.OpenURL(code.VerificationURI)
+				if c != nil {
+					c.WriteClipboard(code.UserCode)
+					c.OpenURL(code.VerificationURI)
+				}
+				a.bump(a.accountsRev)
 			}
 		})
 		identity, err := client.Complete(ctx, clientID, code)
@@ -128,8 +146,12 @@ func (a *app) finishAuth(token uint64, identity account.Account, err error) {
 				a.accountError = err.Error()
 				a.notifyError(locales.SignInFailed(), err)
 			}
+			a.bump(a.accountsRev)
+			a.bump(a.homeRev)
 			return
 		}
+		a.bump(a.accountsRev)
+		a.bump(a.homeRev)
 		a.notify(locales.SignedIn(), identity.Name, false)
 		a.resumePendingLaunch()
 	})
@@ -140,6 +162,7 @@ func (a *app) cancelAuth() {
 		a.authCancel()
 		// Wait for this job to return before allowing another login attempt.
 		a.authStatus = locales.Canceling()
+		a.bump(a.accountsRev)
 	}
 }
 
@@ -157,6 +180,9 @@ func (a *app) queueAccountUpdate(identity account.Account, previous string, sele
 	a.win.Update(func() {
 		if a.applyAccountUpdates() {
 			a.saveConfig()
+			a.bump(a.accountsRev)
+			a.bump(a.homeRev)
+			a.bump(a.cfgRev)
 		}
 	})
 }

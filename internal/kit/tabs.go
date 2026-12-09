@@ -3,6 +3,7 @@ package kit
 import (
 	"fmt"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,109 +16,126 @@ type ScrollTab struct {
 }
 
 type ScrollTabsState struct {
-	scroll  ui.ScrollState
-	handles []ui.Handle
+	Scroll  *ui.ScrollState
+	tabs    map[string]ui.Element
+	order   []string
 	reveal  int
 	pending bool
 	drag    scrollTabsDrag
 }
 
 type scrollTabsDrag struct {
-	down, moved bool
-	tab         int
-	x, y, from  float32
+	down, moved, suppress bool
+	x, y, from            float32
 }
 
 func (s *ScrollTabsState) Reveal(index int) {
 	s.reveal, s.pending = index, true
+	if index >= 0 && index < len(s.order) {
+		if el := s.tabs[s.order[index]]; el.Valid() {
+			el.ScrollIntoView(ui.ScrollIntoViewOptions{})
+			s.pending = false
+		}
+	}
 }
 
-func ScrollTabs(c *ui.Context, state *ScrollTabsState, tabs []ScrollTab) {
-	if len(state.handles) != len(tabs) {
-		state.handles = make([]ui.Handle, len(tabs))
+func ScrollTabs(state *ScrollTabsState, tabs []ScrollTab) {
+	c := ui.Current()
+	if state.Scroll == nil {
+		state.Scroll = ui.NewScrollState()
 	}
-	ui.ScrollHorizontal(c).FillWidth().MinWidth(0).Height(TabH()).Shrink(0).Gap(4).
-		TrackScroll(&state.scroll).Scrollbars(false).HandleInput(func(ev ui.InputEvent) bool {
-		return scrollTabsInput(c, state, tabs, ev)
-	}).Children(func() {
+	if state.tabs == nil {
+		state.tabs = map[string]ui.Element{}
+	} else {
+		clear(state.tabs)
+	}
+	state.order = state.order[:0]
+
+	handleDrag := func(ev ui.PointerEvent) {
+		drag := &state.drag
+		switch ev.Kind {
+		case ui.PointerPress:
+			if ev.Button != 0 || state.Scroll.MaxX() <= 0 {
+				return
+			}
+			*drag = scrollTabsDrag{down: true, x: ev.Window.X, y: ev.Window.Y, from: state.Scroll.X()}
+		case ui.PointerMove:
+			if !drag.down {
+				return
+			}
+			dx, dy := ev.Window.X-drag.x, ev.Window.Y-drag.y
+			if dx*dx+dy*dy > 36 {
+				drag.moved = true
+			}
+			if drag.moved {
+				if c.Direction() == ui.RightToLeft {
+					dx = -dx
+				}
+				state.Scroll.ScrollTo(max(0, min(state.Scroll.MaxX(), drag.from-dx)), 0)
+			}
+		case ui.PointerRelease, ui.PointerCancel:
+			if !drag.down {
+				return
+			}
+			suppress := drag.moved
+			*drag = scrollTabsDrag{suppress: suppress}
+			if suppress {
+				c.Post(func() { drag.suppress = false })
+			}
+		}
+	}
+
+	ui.ScrollView().Style(
+		style.Direction(style.Horizontal),
+		style.Overflow(style.ScrollX),
+		style.Width(style.Fill),
+		style.MinWidth(0),
+		style.Height(TabH()),
+		style.NoShrink(true),
+		style.Gap(4),
+	).TrackScroll(state.Scroll).Scrollbars(false).OnScroll(func(ev ui.ScrollEvent) bool {
+		if ev.DX != 0 || ev.DY == 0 || ev.Mods != 0 {
+			return false
+		}
+		before, maxX := state.Scroll.X(), state.Scroll.MaxX()
+		next := max(0, min(maxX, before+ev.DY))
+		if next == before {
+			return false
+		}
+		state.Scroll.ScrollTo(next, 0)
+		return true
+	}).OnPointer(handleDrag).Children(func() {
 		for i, tab := range tabs {
-			c.Key(i)
+			onClick := tab.OnClick
+			if onClick != nil {
+				fn := onClick
+				onClick = func() {
+					if state.drag.suppress {
+						state.drag.suppress = false
+						return
+					}
+					fn()
+				}
+			}
 			var el ui.Element
 			if tab.Icon != nil {
-				el = IconTab(c, tab.Icon, tab.Label, tab.Selected, tab.OnClick)
+				el = IconTab(tab.Icon, tab.Label, tab.Selected, onClick)
 			} else {
-				el = NavTab(c, tab.Label, tab.Selected, tab.OnClick)
+				el = NavTab(tab.Label, tab.Selected, onClick)
 			}
-			el = el.Shrink(0).Bind(&state.handles[i])
+			var ref ui.Element
+			el = el.Key(i).Style(style.NoShrink(true)).Ref(&ref).OnPointer(handleDrag)
+			state.tabs[tab.Label] = ref
+			state.order = append(state.order, tab.Label)
 			if tab.Selected && state.pending && state.reveal == i {
-				el.ScrollIntoView()
+				el.ScrollIntoView(ui.ScrollIntoViewOptions{})
 			}
 			if tab.Count > 0 {
 				el.Label(fmt.Sprintf("%s %d", tab.Label, tab.Count)).Children(func() {
-					Label(c, fmt.Sprint(tab.Count), Caption)
+					Label(fmt.Sprint(tab.Count), Caption)
 				})
 			}
 		}
 	})
 	state.pending = false
-}
-
-func scrollTabsInput(c *ui.Context, state *ScrollTabsState, tabs []ScrollTab, ev ui.InputEvent) bool {
-	drag := &state.drag
-	switch ev.Kind {
-	case ui.InputScroll:
-		if ev.DX != 0 || ev.DY == 0 || ev.Mods != 0 {
-			return false
-		}
-		before := state.scroll.X
-		state.scroll.X = max(0, min(state.scroll.MaxX, before+ev.DY))
-		return state.scroll.X != before
-	case ui.InputPointerDown:
-		if ev.Button != 0 || state.scroll.MaxX <= 0 {
-			return false
-		}
-		*drag = scrollTabsDrag{down: true, tab: scrollTabAt(c, state, ev.X, ev.Y), x: ev.X, y: ev.Y, from: state.scroll.X}
-		return true
-	case ui.InputPointerMove:
-		if !drag.down {
-			return false
-		}
-		dx, dy := ev.X-drag.x, ev.Y-drag.y
-		if dx*dx+dy*dy > 36 {
-			drag.moved = true
-		}
-		if drag.moved {
-			if c.Direction() == ui.RightToLeft {
-				dx = -dx
-			}
-			state.scroll.X = max(0, min(state.scroll.MaxX, drag.from-dx))
-		}
-		return true
-	case ui.InputPointerUp:
-		if ev.Button != 0 || !drag.down {
-			return false
-		}
-		chosen := drag.tab
-		click := !drag.moved && chosen >= 0 && state.scroll.FocusWithin(c) && scrollTabAt(c, state, ev.X, ev.Y) == chosen
-		*drag = scrollTabsDrag{}
-		if click && chosen < len(tabs) && tabs[chosen].OnClick != nil {
-			tabs[chosen].OnClick()
-		}
-		return true
-	}
-	return false
-}
-
-func scrollTabAt(c *ui.Context, state *ScrollTabsState, x, y float32) int {
-	strip := state.scroll.Bounds(c)
-	point := ui.Point{X: strip.X + x, Y: strip.Y + y}
-	if !strip.Contains(point.X, point.Y) {
-		return -1
-	}
-	for i, tab := range state.handles {
-		if tab.Bounds(c).Contains(point.X, point.Y) {
-			return i
-		}
-	}
-	return -1
 }

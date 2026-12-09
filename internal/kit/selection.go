@@ -1,28 +1,46 @@
 package kit
 
-import "github.com/egoist/mygo/ui"
+import (
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
 
-func SelectionBox(c *ui.Context, selected, mixed bool, label string, change func()) ui.Element {
-	box := ui.CheckboxBase(c, &selected).Size(24, 24).Shrink(0).Center().Radius(RadiusS).Label(label).OnClick(change)
-	if mixed {
-		box.Mixed()
+func SelectionBox[S, M ui.BoolValue](selected S, mixed M, label string, change func()) ui.Element {
+	box := ui.ButtonBase().Group().
+		Style(s.Width(24), s.Height(24), s.Radius(RadiusS)).
+		Role(ui.RoleCheckBox).Checked(selected).AccessMixed(mixed).Label(label).OnClick(change)
+	isSelected, selReactive := boolReader(selected)
+	isMixed, mixReactive := boolReader(mixed)
+	onStyle := s.Of(
+		s.Background(Accent),
+		s.BorderColor(s.Transparent),
+		s.GroupHover(s.BorderColor(s.Transparent)),
+	)
+	var onAttr s.Attr
+	if selReactive || mixReactive {
+		onAttr = s.When(func() bool { return isSelected() || isMixed() }, onStyle)
+	} else if isSelected() || isMixed() {
+		onAttr = onStyle
 	}
 	box.Children(func() {
-		mark := ui.Box(c).Size(16, 16).Radius(RadiusS).Center()
-		if selected || mixed {
-			mark.Background(Accent).Children(func() {
-				icon := Check
-				if mixed {
-					icon = Minus
-				}
-				ui.Icon(c, icon).FontSize(IconPx(12)).TextColor(AccentInk)
+		ui.Box().Style(
+			s.Width(16), s.Height(16), s.Radius(RadiusS), s.Align(s.Center), s.Justify(s.Center),
+			s.Background(Surface), s.BorderWidth(1),
+			s.BorderColor(func() s.Color {
+				t := ui.Current().Theme()
+				return t.Resolve(LineColor).Mix(t.Resolve(Muted), .35)
+			}),
+			s.GroupHover(s.BorderColor(Accent)),
+			onAttr,
+		).Children(func() {
+			ui.Show(mixed, func() {
+				ui.Icon(Minus).Style(s.FontSize(IconPx(12)), s.TextColor(AccentInk))
+			}, func() {
+				ui.Show(selected, func() {
+					ui.Icon(Check).Style(s.FontSize(IconPx(12)), s.TextColor(AccentInk))
+				})
 			})
-		} else {
-			mark.Background(Surface).Border(1, LineColor.Mix(Muted, .35))
-			if box.Hovered() {
-				mark.BorderColor(Accent)
-			}
-		}
+		})
 	})
 	return box
 }

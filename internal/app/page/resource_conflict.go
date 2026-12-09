@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/UruhaLushia/tomori/internal/kit"
@@ -19,10 +20,10 @@ func (p *Resources) requestInstall(version resourcecatalog.Version, data *Resour
 		// instance after choosing the version.
 		p.pendingTarget = &version
 		p.pendingTargetPolicy = resource.InstallReplace
-		if p.conflictChoice == 1 {
+		if p.conflictChoice.Peek() == 1 {
 			p.pendingTargetPolicy = resource.InstallKeepDisabled
 		}
-		p.targetOpen = true
+		p.targetOpen.Set(true)
 		return
 	}
 	conflicts := resourceConflicts(data.Entries, version)
@@ -40,8 +41,8 @@ func (p *Resources) requestInstall(version resourcecatalog.Version, data *Resour
 	}
 	p.pendingInstall = &version
 	p.conflictEntries = conflicts
-	p.conflictChoice = 0
-	p.conflict = true
+	p.conflictChoice.Set(0)
+	p.conflict.Set(true)
 }
 
 func resourceConflicts(entries []resource.Entry, version resourcecatalog.Version) []resource.Entry {
@@ -78,45 +79,48 @@ func resourceNameStem(value string) string {
 	return string(out)
 }
 
-func (p *Resources) targetDialog(c *ui.Context, data *ResourcesData, actions ResourcesActions) {
-	if p.pendingTarget == nil {
-		p.targetOpen = false
-		return
-	}
-	version := *p.pendingTarget
-	targets := matchingResourceTargets(data, version, p.versionCompatibility)
-	kit.Dialog(c, &p.targetOpen, kit.DialogM, func(_, panel ui.Element) {
-		panel.MaxHeightPercent(85).Children(func() {
-			kit.DialogHeader(c, locales.ChooseTargetInstance(), func() {
-				p.targetOpen = false
-				p.pendingTarget = nil
-			})
-			kit.Label(c, version.Name, kit.Body).TextColor(kit.Muted).MaxLines(1).Ellipsis("…")
-			if len(targets) == 0 {
-				kit.EmptyState(c, kit.Cube, locales.NoCompatibleInstances(), locales.NoCompatibleInstancesHint(), nil)
+func (p *Resources) targetDialog(data func() *ResourcesData, actions ResourcesActions) {
+	kit.Dialog(p.targetOpen, kit.DialogM, func(_, panel ui.Element) {
+		panel.Style(s.MaxHeight(s.Percent(85))).Children(func() {
+			if p.pendingTarget == nil {
 				return
 			}
-			ui.Scroll(c).Scrollbars(false).FillWidth().Grow(1).MinHeight(0).Children(func() {
-				ui.Column(c).FillWidth().Gap(4).Children(func() {
-					for _, target := range targets {
-						row := kit.RowButton(c, "", false, func() {
-							p.targetOpen = false
+			version := *p.pendingTarget
+			d := ui.Untrack(data)
+			targets := matchingResourceTargets(d, version, resourcecatalog.CompatibilityFilter{
+				GameVersion: p.versionGame.Peek(),
+				Loader:      p.versionLoader.Peek(),
+			})
+			kit.DialogHeader(locales.ChooseTargetInstance(), func() {
+				p.targetOpen.Set(false)
+				p.pendingTarget = nil
+			})
+			kit.Label(version.Name, kit.Body).Style(s.TextColor(kit.Muted), s.MaxLines(1), s.Ellipsis("…"))
+			if len(targets) == 0 {
+				kit.EmptyState(kit.Cube, locales.NoCompatibleInstances(), locales.NoCompatibleInstancesHint(), nil)
+				return
+			}
+			ui.ScrollView().Scrollbars(false).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+					ui.For(targets, func(t minecraft.Instance) string { return t.Key() }, func(target minecraft.Instance) {
+						row := kit.RowButton("", false, func() {
+							p.targetOpen.Set(false)
 							p.pendingTarget = nil
 							actions.Install(version, p.pendingTargetPolicy, target.Key())
-						}).Padding(10, 12).Gap(10)
+						}).Style(s.Padding(10, 12), s.Gap(10))
 						row.Children(func() {
-							kit.InstanceIcon(c, data.Icons[target.Key()], 32)
-							ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-								kit.Label(c, target.Name, kit.Strong).MaxLines(1).Ellipsis("…")
-								kit.Label(c, kit.MetaLine(target.GameVersion, target.Loader), kit.Caption).TextColor(kit.Muted).MaxLines(1).Ellipsis("…")
+							kit.InstanceIcon(d.Icons[target.Key()], 32)
+							ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+								kit.Label(target.Name, kit.Strong).Style(s.MaxLines(1), s.Ellipsis("…"))
+								kit.Label(kit.MetaLine(target.GameVersion, target.Loader), kit.Caption).Style(s.TextColor(kit.Muted), s.MaxLines(1), s.Ellipsis("…"))
 							})
 						})
-					}
+					})
 				})
 			})
-			kit.DialogFooter(c, func() {
-				kit.Button(c, locales.Cancel(), func() {
-					p.targetOpen = false
+			kit.DialogFooter(func() {
+				kit.Button(locales.Cancel(), func() {
+					p.targetOpen.Set(false)
 					p.pendingTarget = nil
 				})
 			})
@@ -163,28 +167,28 @@ func matchingResourceTargets(data *ResourcesData, version resourcecatalog.Versio
 	return result
 }
 
-func (p *Resources) conflictDialog(c *ui.Context, data *ResourcesData, actions ResourcesActions) {
-	kit.Dialog(c, &p.conflict, kit.DialogS, func(_, panel ui.Element) {
-		panel.MaxHeightPercent(85)
-		panel.Children(func() {
-			kit.DialogHeader(c, locales.HandleDuplicateResource(), func() {
-				p.conflict = false
+func (p *Resources) conflictDialog(data func() *ResourcesData, actions ResourcesActions) {
+	kit.Dialog(p.conflict, kit.DialogS, func(_, panel ui.Element) {
+		panel.Style(s.MaxHeight(s.Percent(85))).Children(func() {
+			closeConflict := func() {
+				p.conflict.Set(false)
 				p.pendingInstall = nil
 				p.conflictEntries = nil
-			})
+			}
+			kit.DialogHeader(locales.HandleDuplicateResource(), closeConflict)
 			if p.pendingInstall == nil {
 				return
 			}
 			version := *p.pendingInstall
-			kit.Label(c, version.Name+" · "+version.Number, kit.Body).TextColor(kit.Muted).MaxLines(1).Ellipsis("…")
-			ui.Column(c).FillWidth().Gap(8).Padding(12).Radius(kit.RadiusM).Background(kit.InsetColor).Children(func() {
-				kit.Label(c, locales.TargetInstance()+"："+data.Instance, kit.Body).MaxLines(1).Ellipsis("…")
-				kit.Label(c, locales.AnExistingResourceFromThisProjectWasFound(), kit.Body).TextColor(kit.Muted)
+			kit.Label(version.Name+" · "+version.Number, kit.Body).Style(s.TextColor(kit.Muted), s.MaxLines(1), s.Ellipsis("…"))
+			ui.Column().Style(s.Width(s.Fill), s.Gap(8), s.Padding(12), s.Radius(kit.RadiusM), s.Background(kit.InsetColor)).Children(func() {
+				kit.Label(func() string { return locales.TargetInstance() + "：" + data().Instance }, kit.Body).Style(s.MaxLines(1), s.Ellipsis("…"))
+				kit.Label(locales.AnExistingResourceFromThisProjectWasFound(), kit.Body).Style(s.TextColor(kit.Muted))
 				for _, entry := range p.conflictEntries {
-					kit.Label(c, entry.File, kit.Caption).MaxLines(1).Ellipsis("…")
+					kit.Label(entry.File, kit.Caption).Style(s.MaxLines(1), s.Ellipsis("…"))
 				}
 			})
-			ui.Column(c).FillWidth().Gap(8).Children(func() {
+			ui.RadioGroup(func() {
 				for _, option := range []struct {
 					value int
 					title string
@@ -193,32 +197,29 @@ func (p *Resources) conflictDialog(c *ui.Context, data *ResourcesData, actions R
 					{0, locales.ReplaceExistingVersionRecommended(), locales.DownloadTheNewVersionAndRemoveTheOldFile()},
 					{1, locales.DisableAndKeepExistingVersion(), locales.KeepTheOldFileAndDisableIt()},
 				} {
-					selected := p.conflictChoice == option.value
-					row := kit.RowButton(c, "", selected, func() { p.conflictChoice = option.value }).Padding(12, 12).Gap(8)
+					opt := option
+					row := kit.RowButton("", func() bool { return p.conflictChoice.Get() == opt.value }, func() { p.conflictChoice.Set(opt.value) }).
+						Style(s.Padding(12, 12), s.Gap(8))
 					row.Children(func() {
-						ui.Radio(c, &p.conflictChoice, option.value, option.title)
-						kit.Label(c, option.hint, kit.Caption).Grow(1).MinWidth(0).MaxLines(2).Ellipsis("…")
+						ui.Radio(p.conflictChoice, opt.value, opt.title)
+						kit.Label(opt.hint, kit.Caption).Style(s.Grow(1), s.MinWidth(0), s.MaxLines(2), s.Ellipsis("…"))
 					})
 				}
-			})
-			kit.DialogFooter(c, func() {
-				kit.Button(c, locales.Cancel(), func() {
-					p.conflict = false
-					p.pendingInstall = nil
-					p.conflictEntries = nil
-				})
-				label := locales.DownloadAndReplace()
-				if p.conflictChoice == 1 {
-					label = locales.DownloadAndDisableExisting()
+			}).Style(s.Width(s.Fill), s.Gap(8))
+			kit.DialogFooter(func() {
+				kit.Button(locales.Cancel(), closeConflict)
+				label := func() string {
+					if p.conflictChoice.Get() == 1 {
+						return locales.DownloadAndDisableExisting()
+					}
+					return locales.DownloadAndReplace()
 				}
-				kit.Primary(c, label, func() {
+				kit.Primary(label, func() {
 					policy := resource.InstallReplace
-					if p.conflictChoice == 1 {
+					if p.conflictChoice.Peek() == 1 {
 						policy = resource.InstallKeepDisabled
 					}
-					p.conflict = false
-					p.pendingInstall = nil
-					p.conflictEntries = nil
+					closeConflict()
 					actions.Install(version, policy, "")
 				})
 			})

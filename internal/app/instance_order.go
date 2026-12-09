@@ -59,4 +59,7 @@ func (a *app) reorderInstance(key, before string) {
 	}
 	a.cfg.Directories.InstanceOrder = order
 	a.saveConfig()
+	a.bump(a.instancesRev)
+	a.bump(a.homeRev)
+	a.bump(a.cfgRev)
 }

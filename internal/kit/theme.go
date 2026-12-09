@@ -1,63 +1,65 @@
 package kit
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/UruhaLushia/tomori/internal/config"
 )
 
 var (
-	Window        ui.Color
-	Canvas        ui.Color
-	Surface       ui.Color
-	SurfaceHi     ui.Color
-	LineColor     ui.Color
-	Text          ui.Color
-	Muted         ui.Color
-	Accent        ui.Color
-	AccentHi      ui.Color
-	Green         ui.Color
-	Red           ui.Color
-	Warning       ui.Color
-	AccentInk     ui.Color
-	AccentText    ui.Color
-	WarningSoft   ui.Color
-	ChartMuted    ui.Color
-	ProgressMuted ui.Color
+	Window        = s.LightDark(s.Hex("#f1ede6"), s.Hex("#15110f"))
+	Canvas        = s.Palette.Background
+	Surface       = s.Palette.Surface
+	SurfaceHi     = s.Palette.SurfaceHover
+	LineColor     = s.Palette.Border
+	Text          = s.Palette.Text
+	Muted         = s.Palette.TextMuted
+	Accent        = s.Palette.Accent
+	AccentHi      = s.Palette.AccentHover
+	Green         = s.Palette.Success
+	Red           = s.Palette.Danger
+	Warning       = s.Palette.Warning
+	AccentInk     = s.Palette.AccentText
+	AccentText    = s.Palette.BorderStrong
+	WarningSoft   = s.Palette.Warning.Alpha(.16)
+	ChartMuted    = s.LightDark(s.Hex("#8b8177").Alpha(.35), s.Hex("#9b8d7f").Alpha(.35))
+	ProgressMuted = s.LightDark(s.Hex("#8b8177").Alpha(.65), s.Hex("#9b8d7f").Alpha(.65))
 	// Deprecated: use Accent for progress indicators.
-	LaunchProgress ui.Color
+	LaunchProgress = s.Palette.AccentText.Alpha(.35)
 
-	LineSoft       ui.Color
-	Shadow         ui.Color
-	AccentSoft     ui.Color
-	AccentLine     ui.Color
-	AccentDeep     ui.Color
-	Faint          ui.Color
-	Hover          ui.Color
-	Press          ui.Color
-	InsetColor     ui.Color
-	BackdropStrong ui.Color
-	ImageInk       = ui.RGB(255, 255, 255)
-	RedSoft        ui.Color
-	GreenSoft      ui.Color
-	RadiusS        float32
-	RadiusM        float32
-	RadiusL        float32
-	RadiusFull     float32
-	Backdrop       ui.Color
+	LineSoft               = s.LightDark(s.RGBA(0, 0, 0, 0.06), s.RGBA(255, 255, 255, 0.07))
+	Shadow                 = s.LightDark(s.RGBA(64, 45, 26, 0.12), s.RGBA(0, 0, 0, 0.35))
+	AccentSoft             = s.Palette.Selection
+	AccentLine             = s.Palette.Accent.Alpha(.30)
+	AccentDeep             = s.Palette.AccentPressed
+	Faint                  = s.LightDark(s.Hex("#8b8177").Alpha(.5), s.Hex("#9b8d7f").Alpha(.5))
+	Hover                  = s.LightDark(s.RGBA(33, 28, 22, .045), s.RGBA(255, 255, 255, .05))
+	Press                  = s.LightDark(s.RGBA(33, 28, 22, .08), s.RGBA(255, 255, 255, .09))
+	InsetColor             = s.LightDark(s.Hex("#f4f1ec"), s.Hex("#0d0b0a"))
+	BackdropStrong         = s.RGBA(0, 0, 0, .56)
+	ImageInk               = s.RGB(255, 255, 255)
+	RedSoft                = s.Palette.Danger.Alpha(.16)
+	GreenSoft              = s.Palette.Success.Alpha(.16)
+	RadiusS        float32 = 6
+	RadiusM        float32 = 10
+	RadiusL        float32 = 14
+	RadiusFull     float32 = 999
+	Backdrop               = s.RGBA(0, 0, 0, .35)
 
-	dark        bool
-	cachedTheme *ui.Theme
-	current     Design
+	DarkSig  = ui.NewSignal(false)
+	ThemeSig = ui.NewSignal[*ui.Theme](nil)
+
+	current Design
 )
 
 type Palette struct {
-	Window, Canvas, InsetColor, Surface, SurfaceHi, Line, LineSoft  ui.Color
-	Text, Muted, Hover, Press, Faint                                ui.Color
-	Accent, AccentHi, AccentInk, AccentText, AccentSoft             ui.Color
-	AccentLine, AccentDeep, Green, Red, Warning                     ui.Color
-	WarningSoft, ChartMuted, ProgressMuted, LaunchProgress          ui.Color
-	RedSoft, GreenSoft, Shadow, Backdrop, BackdropStrong, Scrollbar ui.Color
+	Window, Canvas, InsetColor, Surface, SurfaceHi, Line, LineSoft  s.Color
+	Text, Muted, Hover, Press, Faint                                s.Color
+	Accent, AccentHi, AccentInk, AccentText, AccentSoft             s.Color
+	AccentLine, AccentDeep, Green, Red, Warning                     s.Color
+	WarningSoft, ChartMuted, ProgressMuted, LaunchProgress          s.Color
+	RedSoft, GreenSoft, Shadow, Backdrop, BackdropStrong, Scrollbar s.Color
 }
 
 type Metrics struct {
@@ -71,11 +73,11 @@ type Design struct {
 }
 
 func init() {
-	Apply(false, ui.Hex(config.DefaultAccent))
+	Apply(false, s.Hex(config.DefaultAccent))
 }
 
-func Apply(isDark bool, accent ui.Color) {
-	if current.Dark == isDark && current.Palette.Accent == accent {
+func Apply(isDark bool, accent s.Color) {
+	if ThemeSig.Peek() != nil && current.Dark == isDark && current.Palette.Accent == accent {
 		return
 	}
 	ApplyDesign(DefaultDesign(isDark, accent))
@@ -88,66 +90,57 @@ func ApplyDesign(design Design) {
 	if design.Metrics.Spacing <= 0 {
 		design.Metrics.Spacing = 4
 	}
-	if cachedTheme != nil && current == design {
+	if ThemeSig.Peek() != nil && current == design {
 		return
 	}
-	current, dark = design, design.Dark
-	cachedTheme = nil
-	p := design.Palette
-	Window, Canvas, InsetColor, Surface, SurfaceHi = p.Window, p.Canvas, p.InsetColor, p.Surface, p.SurfaceHi
-	LineColor, Text, Muted = p.Line, p.Text, p.Muted
-	Accent, AccentHi, AccentInk, AccentSoft = p.Accent, p.AccentHi, p.AccentInk, p.AccentSoft
-	AccentText = p.AccentText
-	AccentLine, AccentDeep, Faint, Hover, Press = p.AccentLine, p.AccentDeep, p.Faint, p.Hover, p.Press
-	Green, Red, Warning = p.Green, p.Red, p.Warning
-	WarningSoft, ChartMuted, ProgressMuted, LaunchProgress = p.WarningSoft, p.ChartMuted, p.ProgressMuted, p.LaunchProgress
-	RedSoft, GreenSoft = p.RedSoft, p.GreenSoft
-	LineSoft, Shadow, Backdrop, BackdropStrong = p.LineSoft, p.Shadow, p.Backdrop, p.BackdropStrong
+	current = design
 	RadiusS, RadiusM, RadiusL, RadiusFull = design.Metrics.Radius*.6, design.Metrics.Radius, design.Metrics.Radius*1.4, 999
+	DarkSig.Set(design.Dark)
+	refreshTheme()
 }
 
 func Current() Design { return current }
 
-func ParseColor(value string) ui.Color { return ui.Hex(value) }
+func ParseColor(value string) s.Color { return s.Hex(value) }
 
-func DefaultDesign(isDark bool, accent ui.Color) Design {
+func DefaultDesign(isDark bool, accent s.Color) Design {
 	p := Palette{
-		Window: ui.Hex("#f1ede6"), Canvas: ui.Hex("#fbfaf7"), InsetColor: ui.Hex("#f4f1ec"),
-		Accent: accent, AccentHi: accent.Mix(ui.Hex("#ffffff"), .16),
+		Window: s.Hex("#f1ede6"), Canvas: s.Hex("#fbfaf7"), InsetColor: s.Hex("#f4f1ec"),
+		Accent: accent, AccentHi: accent.Mix(s.Hex("#ffffff"), .16),
 		AccentSoft: accent.Alpha(.14), AccentLine: accent.Alpha(.30),
-		AccentDeep: accent.Mix(ui.Hex("#211c16"), .20), Faint: ui.RGBA(0, 0, 0, .07),
-		Hover: ui.RGBA(33, 28, 22, .045), Press: ui.RGBA(33, 28, 22, .08),
-		Backdrop: ui.RGBA(0, 0, 0, .35), BackdropStrong: ui.RGBA(0, 0, 0, .56), Scrollbar: ui.RGBA(0, 0, 0, .14),
+		AccentDeep: accent.Mix(s.Hex("#211c16"), .20), Faint: s.RGBA(0, 0, 0, .07),
+		Hover: s.RGBA(33, 28, 22, .045), Press: s.RGBA(33, 28, 22, .08),
+		Backdrop: s.RGBA(0, 0, 0, .35), BackdropStrong: s.RGBA(0, 0, 0, .56), Scrollbar: s.RGBA(0, 0, 0, .14),
 	}
 	if isDark {
-		p.Window = ui.Hex("#15110f")
-		p.Canvas = ui.Hex("#0f0c0b")
-		p.InsetColor = ui.Hex("#0d0b0a")
-		p.Surface = ui.Hex("#1a1512")
-		p.SurfaceHi = ui.Hex("#221b16")
-		p.Line = ui.Hex("#2b221c")
-		p.Text = ui.Hex("#f5efe6")
-		p.Muted = ui.Hex("#9b8d7f")
-		p.Green = ui.Hex("#79c07d")
-		p.Red = ui.Hex("#e2665a")
-		p.Warning = ui.Hex("#e4b665")
-		p.LineSoft = ui.RGBA(255, 255, 255, 0.07)
-		p.Shadow = ui.RGBA(0, 0, 0, 0.35)
-		p.Hover = ui.RGBA(255, 255, 255, .05)
-		p.Press = ui.RGBA(255, 255, 255, .09)
+		p.Window = s.Hex("#15110f")
+		p.Canvas = s.Hex("#0f0c0b")
+		p.InsetColor = s.Hex("#0d0b0a")
+		p.Surface = s.Hex("#1a1512")
+		p.SurfaceHi = s.Hex("#221b16")
+		p.Line = s.Hex("#2b221c")
+		p.Text = s.Hex("#f5efe6")
+		p.Muted = s.Hex("#9b8d7f")
+		p.Green = s.Hex("#79c07d")
+		p.Red = s.Hex("#e2665a")
+		p.Warning = s.Hex("#e4b665")
+		p.LineSoft = s.RGBA(255, 255, 255, 0.07)
+		p.Shadow = s.RGBA(0, 0, 0, 0.35)
+		p.Hover = s.RGBA(255, 255, 255, .05)
+		p.Press = s.RGBA(255, 255, 255, .09)
 		p.Faint = p.Muted.Alpha(.5)
-		p.Scrollbar = ui.RGBA(255, 255, 255, .14)
+		p.Scrollbar = s.RGBA(255, 255, 255, .14)
 	} else {
-		p.Surface = ui.Hex("#ffffff")
-		p.SurfaceHi = ui.Hex("#efe9e0")
-		p.Line = ui.Hex("#e6dfd5")
-		p.Text = ui.Hex("#211c16")
-		p.Muted = ui.Hex("#8b8177")
-		p.Green = ui.Hex("#4d9a5b")
-		p.Red = ui.Hex("#cf5346")
-		p.Warning = ui.Hex("#96601e")
-		p.LineSoft = ui.RGBA(0, 0, 0, 0.06)
-		p.Shadow = ui.RGBA(64, 45, 26, 0.12)
+		p.Surface = s.Hex("#ffffff")
+		p.SurfaceHi = s.Hex("#efe9e0")
+		p.Line = s.Hex("#e6dfd5")
+		p.Text = s.Hex("#211c16")
+		p.Muted = s.Hex("#8b8177")
+		p.Green = s.Hex("#4d9a5b")
+		p.Red = s.Hex("#cf5346")
+		p.Warning = s.Hex("#96601e")
+		p.LineSoft = s.RGBA(0, 0, 0, 0.06)
+		p.Shadow = s.RGBA(64, 45, 26, 0.12)
 	}
 	p.AccentHi.A, p.AccentDeep.A = accent.A, accent.A
 	surfaceAccent := accent.Over(p.Surface)
@@ -162,39 +155,42 @@ func DefaultDesign(isDark bool, accent ui.Color) Design {
 	return Design{Dark: isDark, Palette: p, Metrics: Metrics{Radius: 10, Spacing: 4}}
 }
 
-func Dark() bool { return dark }
+func Dark() bool { return DarkSig.Peek() }
 
-func Theme() *ui.Theme {
-	if cachedTheme != nil {
-		return cachedTheme
-	}
+func Theme() *ui.Theme { return ThemeSig.Get() }
+
+func PeekTheme() *ui.Theme { return ThemeSig.Peek() }
+
+func refreshTheme() {
 	var t *ui.Theme
-	if dark {
+	if current.Dark {
 		t = ui.DarkTheme()
 	} else {
 		t = ui.LightTheme()
 	}
-	t.Background = Canvas
-	t.Surface = Surface
-	t.SurfaceHover = SurfaceHi
-	t.SurfacePressed = SurfaceHi
-	t.Border = LineColor
-	t.Text = Text
-	t.TextMuted = Muted
-	t.Accent = Accent
-	t.AccentHover = AccentHi
-	t.AccentPressed = Accent
-	t.AccentText = AccentInk
-	t.Danger = Red
-	t.Success = Green
-	t.Warning = Warning
-	t.Selection = AccentSoft
-	t.Focus = Accent
-	t.Scrollbar = current.Palette.Scrollbar
+	p := current.Palette
+	t.Background = p.Canvas
+	t.Surface = p.Surface
+	t.SurfaceHover = p.SurfaceHi
+	t.SurfacePressed = p.SurfaceHi
+	t.Border = p.Line
+	t.Text = p.Text
+	t.TextMuted = p.Muted
+	t.Accent = p.Accent
+	t.AccentHover = p.AccentHi
+	t.AccentPressed = p.AccentDeep
+	t.AccentText = p.AccentInk
+	// Tomori renders no built-in checkboxes, so BorderStrong maps AccentText safely.
+	t.BorderStrong = p.AccentText
+	t.Danger = p.Red
+	t.Success = p.Green
+	t.Warning = p.Warning
+	t.Selection = p.Accent.Alpha(.14)
+	t.Focus = p.Accent
+	t.Scrollbar = p.Scrollbar
 	t.Radius = current.Metrics.Radius
 	t.Spacing = current.Metrics.Spacing
 	t.FontSize = FontPx(Body)
 	t.Font = interfaceFont
-	cachedTheme = t
-	return t
+	ThemeSig.Set(t)
 }

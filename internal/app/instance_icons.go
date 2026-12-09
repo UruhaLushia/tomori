@@ -126,14 +126,22 @@ func (a *app) queueInstanceIcon(key string, instance minecraft.Instance, previou
 			if a.ctx.Err() != nil || !s.complete(generation, key, icon) {
 				return
 			}
+			dialogUpdated := false
 			if a.instanceSettings.Open && a.instanceSettings.Key == key {
 				a.instanceSettings.Icon = icon.bitmap
+				dialogUpdated = true
 			}
 			if a.instanceEdit.data.Open && a.instanceEdit.data.Key == key && !a.instanceEdit.data.Changed {
 				a.instanceEdit.data.Icon = icon.bitmap
+				dialogUpdated = true
 			}
 			if err != nil {
 				a.logf(locales.InstanceScan(), err)
+			}
+			a.bump(a.instancesRev)
+			a.bump(a.homeRev)
+			if dialogUpdated {
+				a.bump(a.dialogsRev)
 			}
 		})
 	})

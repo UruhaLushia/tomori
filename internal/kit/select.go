@@ -1,9 +1,11 @@
 package kit
 
 import (
-	"github.com/egoist/mygo/ui"
+	"reflect"
 	"strings"
-	"time"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 )
 
 type SelectOption[T comparable] struct {
@@ -14,280 +16,328 @@ type SelectOption[T comparable] struct {
 	Hint     string
 }
 
-// SelectBase uses AttachTo to flip and clamp overlays to the window.
-func PopupPanel(c *ui.Context, panel ui.Element, width float32, _ ...ui.Element) ui.Element {
-	_, h := c.Size()
-	return PopupMotion(c, panel).Width(max(W(160), min(W(320), width))).MaxHeight(min(360, h-16)).Margin(4, 0, 0, 0).Padding(4).Radius(RadiusL).
-		Background(Surface).Border(1, LineColor).Shadow(0, 8, 24, 0, Shadow)
+func readString[V ui.StringValue](v V) string {
+	switch x := any(v).(type) {
+	case string:
+		return x
+	case func() string:
+		return x()
+	case *ui.Signal[string]:
+		return x.Get()
+	case *ui.Memo[string]:
+		return x.Get()
+	case *ui.Async[string]:
+		return x.Get()
+	default:
+		return reflect.ValueOf(v).String()
+	}
 }
 
-func MenuItem(c *ui.Context, el ui.Element, label string, tones ...Tone) ui.Element {
-	el.Role(ui.RoleMenuItem).Label(label).FillWidth().Height(ControlH()).Padding(0, 8).Radius(RadiusM).Justify(ui.Start).AlignItems(ui.Center)
-	bg := ui.Transparent
-	if el.Pressed() {
-		bg = Press
-	} else if el.Highlighted() || el.Hovered() || el.FocusVisible() {
-		bg = Hover
+func readList[T any, O ui.ListValue[T]](v O) []T {
+	switch x := any(v).(type) {
+	case []T:
+		return x
+	case func() []T:
+		return x()
+	case *ui.Signal[[]T]:
+		return x.Get()
+	case *ui.Memo[[]T]:
+		return x.Get()
+	case *ui.Async[[]T]:
+		return x.Get()
+	default:
+		return nil
 	}
+}
+
+func PopupPanel(panel ui.Element, width float32, _ ...ui.Element) ui.Element {
+	size := ui.Current().Size()
+	return PopupMotion(panel).Style(
+		s.Width(max(W(160), min(W(320), width))),
+		s.MaxHeight(func() s.Length { return s.Px(min(360, max(0, size.Get().Height-16))) }),
+		s.Padding(4),
+		s.Radius(RadiusL),
+		s.Background(Surface),
+		s.BorderWidth(1),
+		s.BorderColor(LineColor),
+		s.Shadow(s.BoxShadow{X: 0, Y: 8, Blur: 24, Color: Shadow}),
+	)
+}
+
+func MenuItem(el ui.Element, label string, tones ...Tone) ui.Element {
 	color := Text
 	if len(tones) > 0 && tones[0] == DangerTone {
 		color = Red
 	}
-	return el.Background(bg).Children(func() { Line(c, label, Body).TextColor(color) })
+	return el.Role(ui.RoleMenuItem).Label(label).FocusRing(false).Style(
+		s.Width(s.Fill),
+		s.Height(ControlH()),
+		s.Padding(0, 8),
+		s.Radius(RadiusM),
+		s.Justify(s.Start),
+		s.Align(s.Center),
+		s.Background(s.Transparent),
+		s.Hover(s.Background(Hover)),
+		s.Focused(s.Background(Hover)),
+		s.FocusVisible(s.Background(Hover)),
+		s.Pressed(s.Background(Press)),
+	).Children(func() { Line(label, Body).Style(s.TextColor(color)) })
 }
 
-func Select[T comparable](c *ui.Context, value *T, label string, options []SelectOption[T], width, popupWidth float32, change func()) ui.Element {
-	return selectControl(c, value, label, options, W(max(160, min(200, width))), popupWidth, false, change)
+func Select[T comparable, O ui.ListValue[SelectOption[T]], L ui.StringValue](value *ui.Signal[T], label L, options O, width, popupWidth float32, change func()) ui.Element {
+	return selectControl(value, label, options, W(max(160, min(200, width))), popupWidth, false, change)
 }
 
-func FilterSelect[T comparable](c *ui.Context, value *T, label string, options []SelectOption[T], popupWidth float32, change func()) ui.Element {
-	return selectControl(c, value, label, options, 0, popupWidth, strings.Contains(label, "跟随") || strings.Contains(label, "Follow"), change)
+func FilterSelect[T comparable, O ui.ListValue[SelectOption[T]], L ui.StringValue](value *ui.Signal[T], label L, options O, popupWidth float32, change func()) ui.Element {
+	return selectControl(value, label, options, 0, popupWidth, func() bool {
+		lbl := readString(label)
+		return strings.Contains(lbl, "跟随") || strings.Contains(lbl, "Follow")
+	}, change)
 }
 
-func FilterPopover(c *ui.Context, label string, derived bool, open *bool, height float32, build func()) ui.Element {
-	trigger := ui.ButtonBase(c).Height(ControlH()).Shrink(0).Padding(0, 8, 0, 10).Gap(8).Radius(RadiusS).AlignItems(ui.Center).
-		Role(ui.RoleMenuButton).Expanded(*open).OnClick(func() { *open = !*open })
-	state := ui.Local(trigger, "filter-layout", func() selectLayout { return selectLayout{} })
-	trigger.Bind(&state.handle)
-	w, h := c.Size()
-	bounds := state.handle.Bounds(c)
-	// Updating the filter text may change its width while the panel stays open.
-	if *open && state.open && (w != state.w || h != state.h || bounds.X != state.bounds.X || bounds.Y != state.bounds.Y) {
-		*open = false
-	}
-	if state.open && !*open {
-		trigger.Focus()
-	}
-	state.w, state.h, state.bounds, state.open = w, h, bounds, *open
-	bg, ink := Surface, Text
-	if derived {
-		bg, ink = AccentSoft, AccentText
-	} else {
-		trigger.Border(1, LineColor)
-	}
-	if trigger.Pressed() || *open {
-		bg = Press
-	} else if trigger.Hovered() {
-		bg = Hover
-	}
-	shown := middleFit(c, label, W(200))
-	if shown != label {
-		trigger.Tooltip(label)
-	}
-	trigger.Background(trigger.AnimateColor("bg", bg, MotionFast)).Children(func() {
-		Line(c, shown, Body).TextColor(ink).SingleLine().Shrink(0)
-		rotation := float32(0)
-		if *open {
-			rotation = 180
+func FilterPopover[L ui.StringValue, D ui.BoolValue](label L, derived D, open *ui.Signal[bool], height float32, build func()) ui.Element {
+	isDerived := func() bool { return readBool(derived) }
+	trigger := ui.ButtonBase().Style(
+		s.Height(ControlH()), s.NoShrink(true), s.Padding(0, 8, 0, 10), s.Gap(8), s.Radius(RadiusS), s.Align(s.Center),
+		s.Background(Surface), s.BorderWidth(1), s.BorderColor(LineColor),
+		s.When(isDerived, s.Background(AccentSoft), s.BorderWidth(0), s.BorderColor(s.Transparent)),
+		s.Hover(s.Background(Hover)),
+		s.Pressed(s.Background(Press)),
+		s.When(open, s.Background(Press), s.Hover(s.Background(Press))),
+		ui.Animate(&ui.Transition{Animation: MotionFast, Colors: true}),
+	).Role(ui.RoleMenuButton).OnClick(func() { open.Set(!open.Peek()) })
+
+	trigger.Tooltip(func() string {
+		lbl := readString(label)
+		if middleFit(lbl, W(200)) != lbl {
+			return lbl
 		}
-		ui.Icon(c, ChevronDown).FontSize(IconPx(12)).TextColor(ink).AnimatePose(ui.Pose{Rotate: rotation}, MotionFast)
+		return ""
 	})
-	ui.PopoverBase(c, trigger, open, func(panel ui.Element) {
-		placePopup(c, panel, trigger, W(280), height)
+
+	trigger.Children(func() {
+		Line(func() string { return middleFit(readString(label), W(200)) }, Body).Style(
+			s.SingleLine(true), s.NoShrink(true),
+			s.TextColor(Text),
+			s.When(isDerived, s.TextColor(AccentText)),
+		)
+		ui.Icon(ChevronDown).Style(
+			s.FontSize(IconPx(12)),
+			s.TextColor(Text),
+			s.When(isDerived, s.TextColor(AccentText)),
+			s.When(open, s.Rotate(180)),
+			ui.Animate(&ui.Transition{Animation: MotionFast, Pose: true, Colors: true}),
+		)
+	})
+
+	ui.PopoverBase(trigger, open, func(panel ui.Element) {
+		placePopup(panel, trigger, W(280), height)
 		panel.Children(build)
-	})
+	}, ui.Placement{Offset: 4, EdgeMargin: 8})
 	return trigger
 }
 
-type selectLayout struct {
-	handle   ui.Handle
-	bounds   ui.Rect
-	w, h     float32
-	open     bool
-	revision int
-	prefix   string
-	typed    time.Time
-	pending  bool
-}
-type selectKey struct {
-	layout   *selectLayout
-	revision int
+func SelectBase[T comparable](value *ui.Signal[T]) *ui.SelectParts[T] {
+	return ui.SelectBase(value)
 }
 
-func SelectBase[T comparable](c *ui.Context, value *T) ui.SelectParts[T] {
-	parts, _ := guardedSelect(c, value)
-	return parts
-}
-
-func guardedSelect[T comparable](c *ui.Context, value *T) (ui.SelectParts[T], *selectLayout) {
-	// Keep native selection and focus behavior; remount only an open popup whose
-	// anchor moved, so resize and parent scrolling dismiss it.
-	state := ui.Local(ui.Box(c).Absolute().Size(0, 0).PassThrough(), "select-layout", func() selectLayout { return selectLayout{} })
-	w, h := c.Size()
-	bounds := state.handle.Bounds(c)
-	if state.open && (w != state.w || h != state.h || bounds != state.bounds) {
-		state.revision++
-		state.prefix = ""
-	}
-	state.w, state.h, state.bounds = w, h, bounds
-	c.Key(selectKey{state, state.revision})
-	parts := ui.SelectBase(c, value)
-	parts.Trigger.Bind(&state.handle)
-	state.open = parts.Open()
-	if !state.open {
-		state.prefix, state.pending = "", false
-	}
-	return parts, state
-}
-
-func selectControl[T comparable](c *ui.Context, value *T, label string, options []SelectOption[T], width, popupWidth float32, derived bool, change func()) ui.Element {
-	parts, state := guardedSelect(c, value)
-	trigger := parts.Trigger.Height(ControlH()).Shrink(0).Padding(0, 8, 0, 10).Gap(8).Radius(RadiusS).AlignItems(ui.Center).Label(label).OnChange(change)
-	if width > 0 {
-		trigger.Width(width)
-	}
-	trigger.HandleInput(func(ev ui.InputEvent) bool {
-		if ev.Kind != ui.InputText || !state.open || ev.Text == "" {
-			return false
-		}
-		if ev.Time.Sub(state.typed) > time.Second {
-			state.prefix = ""
-		}
-		state.prefix += strings.ToLower(ev.Text)
-		state.typed = ev.Time
-		state.pending = true
-		return true
-	})
-	if state.pending {
-		state.pending = false
-		for _, option := range options {
-			if !option.Disabled && strings.HasPrefix(strings.ToLower(option.Label), state.prefix) {
-				parts.Highlight(option.Value)
-				break
-			}
-		}
-	}
-	bg, ink := Surface, Text
-	if derived {
-		bg, ink = AccentSoft, AccentText
-	} else {
-		trigger.Border(1, LineColor)
-	}
-	if trigger.Pressed() {
-		bg = Press
-	} else if trigger.Hovered() || trigger.FocusVisible() {
-		bg = Hover
-	}
-	prefix, text, found := strings.Cut(label, " · ")
+func fitSelectLabel(lbl string, width float32, triggerSize ui.Reader[ui.Size], winSize ui.Reader[ui.Size]) (prefix, text, shown string, droppedPrefix bool) {
+	prefix, text, found := strings.Cut(lbl, " · ")
 	if !found {
-		text, prefix = label, ""
+		text, prefix = lbl, ""
 	}
-	prefixWidth := float32(0)
+	var prefixWidth float32
 	if prefix != "" {
-		prefixWidth = measuredText(c, prefix+" · ") + 1
+		prefixWidth = measuredText(prefix+" · ") + 1
 	}
 	maxValue := W(200)
-	own := state.handle.Bounds(c).W
+	own := triggerSize.Get().Width
 	available := own
 	if own == 0 {
-		available, _ = c.Size()
-		available -= 2 * Pad(c)
+		available = winSize.Get().Width - 2*Pad()
 	}
 	if width > 0 {
 		available = width
 	} else {
-		// A shorter selection may leave the previous frame's width here. Keep
-		// enough room for the current label so switching back to a longer one
+		// Keep enough room for the current label so switching back to a longer one
 		// can expand the trigger again.
-		available = max(available, min(maxValue+36, measuredText(c, text)+prefixWidth+36))
+		available = max(available, min(maxValue+36, measuredText(text)+prefixWidth+36))
 	}
-	if prefix != "" && min(maxValue, measuredText(c, text))+prefixWidth+36 > available {
-		prefix, prefixWidth = "", 0
-		trigger.Tooltip(label)
+	if prefix != "" && min(maxValue, measuredText(text))+prefixWidth+36 > available {
+		prefix, prefixWidth, droppedPrefix = "", 0, true
 	}
 	maxValue = max(16, min(maxValue, available-prefixWidth-36))
-	shown := middleFit(c, text, maxValue)
-	trigger.Background(trigger.AnimateColor("bg", bg, MotionFast)).Children(func() {
-		spans := []ui.Span{}
-		if prefix != "" {
-			color := Muted
-			if derived {
-				color = AccentText.Alpha(.7)
-			}
-			spans = append(spans, ui.Span{Text: prefix + " · ", Color: color})
+	shown = middleFit(text, maxValue)
+	return prefix, text, shown, droppedPrefix
+}
+
+func selectControl[T comparable, O ui.ListValue[SelectOption[T]], L ui.StringValue, D ui.BoolValue](value *ui.Signal[T], label L, options O, width, _ float32, derived D, change func()) ui.Element {
+	c := ui.Current()
+	parts := ui.SelectBase(value)
+	trigger := parts.Trigger
+	triggerSize := trigger.Size()
+	winSize := c.Size()
+	isDerived := func() bool { return readBool(derived) }
+
+	trigger.Style(
+		s.Height(ControlH()), s.NoShrink(true), s.Padding(0, 8, 0, 10), s.Gap(8), s.Radius(RadiusS), s.Align(s.Center),
+		s.When(width > 0, s.Width(width)),
+		s.Background(Surface), s.BorderWidth(1), s.BorderColor(LineColor),
+		s.When(isDerived, s.Background(AccentSoft), s.BorderWidth(0), s.BorderColor(s.Transparent)),
+		s.Hover(s.Background(Hover)),
+		s.FocusVisible(s.Background(Hover)),
+		s.Pressed(s.Background(Press)),
+		ui.Animate(&ui.Transition{Animation: MotionFast, Colors: true}),
+	).Label(label).Tooltip(func() string {
+		lbl := readString(label)
+		_, _, _, droppedPrefix := fitSelectLabel(lbl, width, triggerSize, winSize)
+		if droppedPrefix {
+			return lbl
 		}
-		spans = append(spans, ui.Span{Text: shown, Color: ink})
-		line := ui.RichText(c, spans...).FontSize(FontPx(Body)).FontWeight(weight(Body)).FixedLineHeight(LinePx(Body)).SingleLine().MinWidth(0)
-		if width > 0 {
-			line.Grow(1)
-		} else {
-			line.Shrink(0)
-		}
-		if shown != text {
-			line.Tooltip(text)
-		}
-		rotation := float32(0)
-		if parts.Open() {
-			rotation = 180
-		}
-		ui.Icon(c, ChevronDown).FontSize(IconPx(12)).Shrink(0).TextColor(ink).AnimatePose(ui.Pose{Rotate: rotation}, MotionFast)
+		return ""
 	})
-	parts.Popup(func(panel ui.Element) {
-		longest := W(160)
-		for _, option := range options {
-			longest = max(longest, measuredText(c, option.Label)+measuredText(c, option.Detail)+48)
-		}
-		popupHeight := float32(len(options)*int(ControlH()) + 8)
-		for _, option := range options {
-			if option.Detail != "" {
-				popupHeight += 9
-				break
+	if change != nil {
+		trigger.OnChange(change)
+	}
+
+	trigger.Children(func() {
+		ui.Spans(func() []ui.Span {
+			lbl := readString(label)
+			prefix, _, shown, _ := fitSelectLabel(lbl, width, triggerSize, winSize)
+			ink := Text
+			if isDerived() {
+				ink = AccentText
 			}
-		}
-		placePopup(c, panel, trigger, max(longest, trigger.Bounds().W), popupHeight)
-		ui.Scroll(c).Scrollbars(false).Fill().MinHeight(0).Background(Surface).Children(func() {
-			ui.Column(c).FillWidth().Background(Surface).Children(func() {
-				for i, option := range options {
-					if i == 1 && options[0].Detail != "" {
-						Divider(c).Margin(4, 8)
-					}
-					c.Key(option.Value)
-					item := parts.Item(option.Value).Disabled(option.Disabled).Height(ControlH()).FillWidth().Padding(0, 8).Gap(8).Radius(RadiusM).AlignItems(ui.Center).Label(option.Label)
-					if option.Hint != "" {
-						item.Tooltip(option.Hint)
-					}
-					selected := *value == option.Value
-					style, color, bg := Body, Text, Surface
-					if selected {
-						style, color, bg = Strong, AccentText, AccentSoft
-					} else if item.Highlighted() || item.Hovered() {
-						bg = Hover
-					}
-					item.Background(bg).Children(func() {
-						line := Line(c, option.Label, style).TextColor(color).Grow(1)
-						if measuredText(c, option.Label)+48 > W(320) {
-							line.Tooltip(option.Label)
-						}
-						if option.Detail != "" {
-							Line(c, option.Detail, Caption).MaxWidth(W(120))
-						}
-						if selected {
-							ui.Icon(c, Check).FontSize(IconPx(16)).TextColor(AccentText)
-						} else {
-							ui.Box(c).Size(16, 16)
-						}
-					})
+			spans := make([]ui.Span, 0, 2)
+			if prefix != "" {
+				color := Muted
+				if isDerived() {
+					color = AccentText.Alpha(.7)
 				}
+				spans = append(spans, ui.Span{Text: prefix + " · ", Style: s.TextColor(color)})
+			}
+			spans = append(spans, ui.Span{Text: shown, Style: s.TextColor(ink)})
+			return spans
+		}).Style(
+			s.FontSize(FontPx(Body)),
+			s.FontWeight(s.Weight(weight(Body))),
+			s.FixedLineHeight(LinePx(Body)),
+			s.SingleLine(true),
+			s.MinWidth(0),
+			s.When(width > 0, s.Grow(1)),
+			s.When(width <= 0, s.NoShrink(true)),
+		).Tooltip(func() string {
+			lbl := readString(label)
+			_, text, shown, _ := fitSelectLabel(lbl, width, triggerSize, winSize)
+			if shown != text {
+				return text
+			}
+			return ""
+		})
+		ui.Icon(ChevronDown).Style(
+			s.FontSize(IconPx(12)), s.NoShrink(true), s.TextColor(Text),
+			s.When(isDerived, s.TextColor(AccentText)),
+			s.When(parts.Open, s.Rotate(180)),
+			ui.Animate(&ui.Transition{Animation: MotionFast, Pose: true, Colors: true}),
+		)
+	})
+
+	parts.Popup(func(panel ui.Element) {
+		metrics := ui.NewMemo(func() struct{ width, height float32 } {
+			opts := readList[SelectOption[T]](options)
+			longest := W(160)
+			hasDetail := false
+			for _, option := range opts {
+				longest = max(longest, measuredText(option.Label)+measuredText(option.Detail)+48)
+				if option.Detail != "" {
+					hasDetail = true
+				}
+			}
+			h := float32(len(opts)*int(ControlH()) + 8)
+			if hasDetail {
+				h += 9
+			}
+			return struct{ width, height float32 }{
+				width:  max(longest, trigger.Bounds().W),
+				height: h,
+			}
+		})
+		PopupPanel(panel, 0, trigger).Style(
+			s.MinWidth(0),
+			s.Width(func() s.Length { return s.Px(max(W(160), min(W(320), metrics.Get().width))) }),
+			s.MaxWidth(func() s.Length {
+				w := winSize.Get().Width
+				return s.Px(min(max(W(160), metrics.Get().width), min(W(320), max(0, w-16))))
+			}),
+			s.Height(func() s.Length {
+				h := winSize.Get().Height
+				return s.Px(min(metrics.Get().height, max(0, min(360, h-16))))
+			}),
+			s.MaxHeight(func() s.Length {
+				h := winSize.Get().Height
+				return s.Px(max(0, min(360, h-16)))
+			}),
+		)
+		ui.ScrollView().Scrollbars(false).Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.Background(Surface)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Background(Surface)).Children(func() {
+				ui.For(options, func(o SelectOption[T]) T { return o.Value }, func(option SelectOption[T]) {
+					ui.Column().Style(s.Width(s.Fill)).Children(func() {
+						ui.Show(func() bool {
+							opts := readList[SelectOption[T]](options)
+							return len(opts) > 1 && opts[0].Detail != "" && option.Value == opts[1].Value
+						}, func() {
+							Divider().Style(s.Margin(4, 8))
+						})
+						selected := func() bool { return value.Get() == option.Value }
+						item := parts.Item(option.Value).Disabled(option.Disabled).FocusRing(false).Style(
+							s.Height(ControlH()), s.Width(s.Fill), s.Padding(0, 8), s.Gap(8), s.Radius(RadiusM), s.Align(s.Center),
+							s.Background(Surface),
+							s.Hover(s.Background(Hover)),
+							s.Focused(s.Background(Hover)),
+							s.Checked(s.Background(AccentSoft)),
+						).Label(option.Label)
+						if option.Hint != "" {
+							item.Tooltip(option.Hint)
+						}
+						item.Children(func() {
+							line := Line(option.Label, Body).Style(
+								s.Grow(1),
+								s.TextColor(Text),
+								s.When(selected, s.TextColor(AccentText), s.FontWeight(s.Weight(weight(Strong)))),
+							)
+							if measuredText(option.Label)+48 > W(320) {
+								line.Tooltip(option.Label)
+							}
+							if option.Detail != "" {
+								Line(option.Detail, Caption).Style(s.MaxWidth(W(120)))
+							}
+							ui.Show(selected, func() {
+								ui.Icon(Check).Style(s.FontSize(IconPx(16)), s.TextColor(AccentText))
+							}, func() {
+								ui.Box().Style(s.Width(16), s.Height(16))
+							})
+						})
+					})
+				})
 			})
 		})
-	})
+	}, ui.Placement{Offset: 4, EdgeMargin: 8})
 	return trigger
 }
 
-func measuredText(c *ui.Context, text string) float32 {
-	w, _ := c.MeasureText(1<<20, ui.Span{Text: text, Size: FontPx(Body), Weight: weight(Body)})
-	return w
+func measuredText(text string) float32 {
+	return ui.ShapeText(text, s.Of(s.FontSize(FontPx(Body)), s.FontWeight(s.Weight(weight(Body)))), 0).Width
 }
 
-func middleFit(c *ui.Context, text string, width float32) string {
-	if measuredText(c, text) <= width {
+func middleFit(text string, width float32) string {
+	if measuredText(text) <= width {
 		return text
 	}
 	runes := []rune(text)
 	lo, hi := 1, len(runes)
 	for lo < hi {
 		mid := (lo + hi + 1) / 2
-		if measuredText(c, MiddleEllipsis(text, mid)) <= width {
+		if measuredText(MiddleEllipsis(text, mid)) <= width {
 			lo = mid
 		} else {
 			hi = mid - 1
@@ -296,27 +346,21 @@ func middleFit(c *ui.Context, text string, width float32) string {
 	return MiddleEllipsis(text, lo)
 }
 
-func placePopup(c *ui.Context, panel, anchor ui.Element, width, contentHeight float32) {
-	w, h := c.Size()
-	width = min(max(W(160), width), min(W(320), w-16))
-	r := anchor.Bounds()
-	below, above := h-r.Y-r.H-12, r.Y-12
-	at, self, available := ui.AnchorBottomStart, ui.AnchorTopStart, below
-	if below < min(contentHeight, 240) && above > below {
-		at, self, available = ui.AnchorTopStart, ui.AnchorBottomStart, above
-	}
-	// AttachTo flips horizontal alignment before clamping; offset its resulting
-	// position to the shared eight-pixel window inset.
-	x := r.X
-	overflow := func(x float32) float32 { return max(0, 4-x) + max(0, x+width-(w-4)) }
-	if alt := r.X + r.W - width; overflow(alt) < overflow(x) {
-		x = alt
-	}
-	x = max(4, min(x, w-4-width))
-	desired := max(8, min(r.X, w-8-width))
-	PopupPanel(c, panel, width, anchor).MinWidth(0).MaxWidth(width).AttachTo(anchor, at, self).Left(desired - x).
-		Height(min(contentHeight, max(0, min(360, available)))).MaxHeight(max(0, min(360, available)))
-	if at == ui.AnchorTopStart {
-		panel.Margin(0, 0, 4, 0)
-	}
+func placePopup(panel, anchor ui.Element, width, contentHeight float32) {
+	size := ui.Current().Size()
+	PopupPanel(panel, width, anchor).Style(
+		s.MinWidth(0),
+		s.MaxWidth(func() s.Length {
+			w := size.Get().Width
+			return s.Px(min(max(W(160), width), min(W(320), max(0, w-16))))
+		}),
+		s.Height(func() s.Length {
+			h := size.Get().Height
+			return s.Px(min(contentHeight, max(0, min(360, h-16))))
+		}),
+		s.MaxHeight(func() s.Length {
+			h := size.Get().Height
+			return s.Px(max(0, min(360, h-16)))
+		}),
+	)
 }

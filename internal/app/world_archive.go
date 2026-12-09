@@ -5,8 +5,6 @@ import (
 	"errors"
 	"path/filepath"
 
-	"github.com/egoist/mygo/ui"
-
 	"github.com/UruhaLushia/tomori/internal/app/page"
 	"github.com/UruhaLushia/tomori/internal/instancecontent"
 	"github.com/UruhaLushia/tomori/internal/launcher"
@@ -49,6 +47,7 @@ func (a *app) openWorldArchive(mode string, file instancecontent.File) {
 	a.worldArchive.request++
 	a.worldArchive.data = page.WorldArchiveData{Open: true, Key: key, Mode: mode, Source: instance.Name, Root: root}
 	a.pathBusy = true
+	a.bump(a.dialogsRev)
 	if mode == "backup" {
 		a.inspectWorldArchive(file.Path)
 	}
@@ -69,6 +68,7 @@ func (a *app) closeWorldArchive() {
 		a.closeDirectoryPicker()
 	}
 	a.pathBusy = a.pathDialogsOpen()
+	a.bump(a.dialogsRev)
 }
 
 func (a *app) inspectWorldArchive(path string) {
@@ -88,6 +88,7 @@ func (a *app) inspectWorldArchive(path string) {
 	s.cancel = cancel
 	s.data.Path, s.data.Error, s.data.Loading, s.data.Name = path, "", true, ""
 	s.data.Info, s.data.Space = launcher.WorldSource{}, page.SpaceData{}
+	a.bump(a.dialogsRev)
 	viewID, mode, service := s.request, s.data.Mode, a.newService()
 	a.workers.Go(func() {
 		defer service.Close()
@@ -115,6 +116,7 @@ func (a *app) inspectWorldArchive(path string) {
 			d.Loading = false
 			if err != nil {
 				d.Error = err.Error()
+				a.bump(a.dialogsRev)
 				return
 			}
 			d.Info, d.Space, d.Name = info, space, info.World.Name
@@ -127,6 +129,7 @@ func (a *app) inspectWorldArchive(path string) {
 			if d.Name == "" {
 				d.Name = filepath.Base(info.Path)
 			}
+			a.bump(a.dialogsRev)
 		})
 	})
 }
@@ -140,10 +143,12 @@ func (a *app) saveWorldArchive() {
 	instance, ok := a.instanceByKey(d.Key)
 	if !ok || instance.ContentDirectory(a.cfg.GameForInstance(d.Key).Isolate) != d.Root {
 		s.data.Error = locales.InstanceDirectoryChangedRefreshAndTryAgain()
+		a.bump(a.dialogsRev)
 		return
 	}
 	if a.instanceInUse(d.Key) || d.Info.Directory && a.instancePathsInUse("", d.Info.Path, d.Info.Path) {
 		s.data.Error = locales.InstanceIsInUse()
+		a.bump(a.dialogsRev)
 		return
 	}
 	label := locales.ImportWorld()
@@ -162,6 +167,7 @@ func (a *app) saveWorldArchive() {
 	}
 	viewID := s.request
 	s.data.Busy, s.data.Error, s.operation = true, "", token
+	a.bump(a.dialogsRev)
 	a.workers.Go(func() {
 		defer service.Close()
 		progress := func(p minecraft.Progress) {
@@ -174,8 +180,10 @@ func (a *app) saveWorldArchive() {
 					job.Status = stageLabel(p)
 				}
 				job.Done, job.Total, job.FilesDone = p.Done, p.Total, p.FilesDone
+				a.bump(a.downloadsRev)
 				if a.worldArchive.request == viewID && a.worldArchive.data.Open {
 					a.worldArchive.data.Done, a.worldArchive.data.Total, a.worldArchive.data.Files = p.Done, p.Total, p.FilesDone
+					a.bump(a.dialogsRev)
 				}
 			})
 		}
@@ -196,6 +204,7 @@ func (a *app) saveWorldArchive() {
 				if err != nil && !errors.Is(err, context.Canceled) {
 					a.worldArchive.data.Error = err.Error()
 				}
+				a.bump(a.dialogsRev)
 			}
 			if err != nil {
 				return
@@ -203,17 +212,19 @@ func (a *app) saveWorldArchive() {
 			if d.Mode == "backup" {
 				if current {
 					a.worldArchive.data.Result = result
+					a.bump(a.dialogsRev)
 				}
 				return
 			}
 			if current {
 				a.closeWorldArchive()
 			}
-			if a.page == pageInstances && a.pages.instances.DetailOpen() {
+			if a.page.Peek() == pageInstances && a.pages.instances.DetailOpen() {
 				selected, ok := a.pages.instances.Selected(a.installedList)
 				if ok && selected.Key() == d.Key {
 					a.releaseInstanceMedia()
 					a.inspectInstance(selected, true)
+					a.bump(a.instancesRev)
 				}
 			}
 		})
@@ -227,6 +238,7 @@ func (a *app) dropWorldArchive(paths []string) {
 	}
 	if len(paths) != 1 {
 		a.worldArchive.data.Error = locales.ChooseOneWorldFolderOrZipFile()
+		a.bump(a.dialogsRev)
 		return
 	}
 	a.inspectWorldArchive(paths[0])
@@ -238,8 +250,11 @@ func (a *app) chooseWorldArchive(path string, request uint64) {
 	}
 }
 
-func (a *app) worldArchiveView(c *ui.Context) {
-	page.WorldArchive(c, &a.worldArchive.data, page.WorldArchiveActions{Save: a.saveWorldArchive, Close: a.closeWorldArchive, Drop: a.dropWorldArchive, Open: func() {
+func (a *app) worldArchiveView() {
+	page.WorldArchive(func() *page.WorldArchiveData {
+		a.dialogsRev.Get()
+		return &a.worldArchive.data
+	}, page.WorldArchiveActions{Save: a.saveWorldArchive, Close: a.closeWorldArchive, Drop: a.dropWorldArchive, Open: func() {
 		if a.worldArchive.data.Result != "" {
 			a.openDirectory(filepath.Dir(a.worldArchive.data.Result))
 		}

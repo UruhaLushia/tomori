@@ -54,6 +54,7 @@ func (a *app) confirmJavaFile(ctx context.Context, token uint64, path string) {
 	instance, manual := p.kind == pickerInstanceJava, p.kind == pickerJavaAdd
 	key := p.instanceKey
 	p.data.Saving, p.data.Error = true, ""
+	a.bump(a.directoryPicker.rev)
 	win := p.win
 	a.workers.Go(func() {
 		info, err := java.InspectExecutable(ctx, path)
@@ -65,10 +66,12 @@ func (a *app) confirmJavaFile(ctx context.Context, token uint64, path string) {
 			p.data.Saving = false
 			if err != nil {
 				p.data.Error = err.Error()
+				a.bump(a.directoryPicker.rev)
 				return
 			}
 			if instance && (!a.instanceSettings.Open || !a.instanceSettings.Enabled || a.instanceSettings.Key != key) {
 				p.data.Error = locales.InstanceSettingsClosed()
+				a.bump(a.directoryPicker.rev)
 				return
 			}
 			a.javaID++
@@ -93,7 +96,9 @@ func (a *app) confirmJavaFile(ctx context.Context, token uint64, path string) {
 				a.cfg.Java.Mode = "custom"
 				a.saveConfig()
 			}
-			a.win.Invalidate()
+			a.bump(a.javaRev)
+			a.bump(a.cfgRev)
+			a.bump(a.dialogsRev)
 		})
 	})
 }
@@ -102,6 +107,7 @@ func (a *app) rescanJava() {
 	a.javaID++
 	token := a.javaID
 	a.javaLoading = true
+	a.bump(a.javaRev)
 	custom, dir := a.cfg.Java.Path, a.store.RuntimeDir()
 	a.workers.Go(func() {
 		list := java.Discover(a.ctx, custom, a.cfg.Java.ManualPaths...)
@@ -112,6 +118,7 @@ func (a *app) rescanJava() {
 			}
 			a.java, a.javaLoading = list, false
 			a.drainLaunchRequests()
+			a.bump(a.javaRev)
 		})
 	})
 }
@@ -132,7 +139,7 @@ func (a *app) downloadJava(request java.DownloadRequest) {
 		return
 	}
 	a.javaDownloadRequest = request
-	a.javaDownloadOpen = false
+	a.javaDownloadOpen.Set(false)
 	distributionName, packageType := distribution.Label, "JRE"
 	if request.PackageType == java.PackageJDK {
 		packageType = "JDK"
@@ -144,6 +151,7 @@ func (a *app) downloadJava(request java.DownloadRequest) {
 		return
 	}
 	a.javaDownloading = true
+	a.bump(a.javaRev)
 	progress := a.progressHandler(token)
 	a.workers.Go(func() {
 		defer service.Close()
@@ -153,6 +161,7 @@ func (a *app) downloadJava(request java.DownloadRequest) {
 			if err == nil && a.ctx.Err() == nil {
 				a.rescanJava()
 			}
+			a.bump(a.javaRev)
 		})
 		a.finishOperation(token, err)
 	})
@@ -186,6 +195,8 @@ func (a *app) deleteJava(runtime java.Runtime) {
 				}
 				a.saveConfig()
 				a.rescanJava()
+				a.bump(a.cfgRev)
+				a.bump(a.javaRev)
 			}
 		})
 		a.finishOperation(token, err)

@@ -18,27 +18,30 @@ type SpaceData struct {
 
 func (s SpaceData) Blocked() bool { return s.Loading || s.Report.Check() != nil }
 
-func SpaceSummary(c *ui.Context, data SpaceData) {
-	if !data.Loading && data.Error == "" && len(data.Report.Volumes) == 0 {
-		return
-	}
-	status := kit.StatusData{}
-	switch {
-	case data.Loading:
-		status.Loading = locales.CheckingDiskSpace2()
-	case data.Error != "":
-		status.Hint = locales.SpaceEstimateUnavailable()
-	default:
-		for _, volume := range data.Report.Volumes {
-			row := kit.StatusRow{Value: fmt.Sprintf(locales.EstimatedAvailable(), storage.Size(volume.Required), storage.Size(volume.Available))}
-			if volume.Required > volume.Available {
-				row.Kind = kit.FeedbackError
+func SpaceSummary(data func() SpaceData) {
+	ui.Dynamic(func() {
+		d := data()
+		if !d.Loading && d.Error == "" && len(d.Report.Volumes) == 0 {
+			return
+		}
+		status := kit.StatusData{}
+		switch {
+		case d.Loading:
+			status.Loading = locales.CheckingDiskSpace2()
+		case d.Error != "":
+			status.Hint = locales.SpaceEstimateUnavailable()
+		default:
+			for _, volume := range d.Report.Volumes {
+				row := kit.StatusRow{Value: fmt.Sprintf(locales.EstimatedAvailable(), storage.Size(volume.Required), storage.Size(volume.Available))}
+				if volume.Required > volume.Available {
+					row.Kind = kit.FeedbackError
+				}
+				status.Rows = append(status.Rows, row)
 			}
-			status.Rows = append(status.Rows, row)
+			if d.Report.Check() != nil {
+				status.Error = locales.NotEnoughDiskSpace()
+			}
 		}
-		if data.Report.Check() != nil {
-			status.Error = locales.NotEnoughDiskSpace()
-		}
-	}
-	kit.StatusSummary(c, status)
+		kit.StatusSummary(status)
+	})
 }

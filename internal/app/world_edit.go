@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
 
 	"github.com/UruhaLushia/tomori/internal/app/page"
 	"github.com/UruhaLushia/tomori/internal/instancecontent"
@@ -69,6 +68,7 @@ func (a *app) openWorldEdit(file instancecontent.File, mode string) {
 	a.worldEdit.request++
 	a.worldEdit.data = d
 	a.pathBusy = true
+	a.bump(a.dialogsRev)
 }
 
 func (a *app) closeWorldEdit() {
@@ -79,6 +79,7 @@ func (a *app) closeWorldEdit() {
 	s.request++
 	s.data, s.operation = page.WorldEditData{}, 0
 	a.pathBusy = a.pathDialogsOpen()
+	a.bump(a.dialogsRev)
 }
 
 func (a *app) saveWorldEdit() {
@@ -90,15 +91,18 @@ func (a *app) saveWorldEdit() {
 	instance, ok := a.instanceByKey(d.Key)
 	if !ok {
 		s.data.Error = locales.InstanceDirectoryChangedRefreshAndTryAgain()
+		a.bump(a.dialogsRev)
 		return
 	}
 	if a.instanceInUse(d.Key) {
 		s.data.Error = locales.InstanceIsInUse()
+		a.bump(a.dialogsRev)
 		return
 	}
 	root := instance.ContentDirectory(a.cfg.GameForInstance(d.Key).Isolate)
 	if filepath.Join(root, "saves", d.Folder) != d.Path {
 		s.data.Error = locales.WorldDirectoryChangedRefreshAndTryAgain()
+		a.bump(a.dialogsRev)
 		return
 	}
 	request := launcher.WorldChange{Action: d.Mode, Folder: d.Folder, Name: d.Name, Target: instance}
@@ -106,10 +110,12 @@ func (a *app) saveWorldEdit() {
 		request.Target, ok = a.instanceByKey(d.Target)
 		if !ok || !request.Target.CanLaunch() {
 			s.data.Error = locales.InvalidTargetInstance()
+			a.bump(a.dialogsRev)
 			return
 		}
 		if a.instanceInUse(d.Target) {
 			s.data.Error = locales.InstanceIsInUse()
+			a.bump(a.dialogsRev)
 			return
 		}
 	}
@@ -130,6 +136,7 @@ func (a *app) saveWorldEdit() {
 	}
 	service, viewID := a.newService(), s.request
 	s.data.Busy, s.data.Error, s.operation = true, "", token
+	a.bump(a.dialogsRev)
 	a.workers.Go(func() {
 		defer service.Close()
 		_, err := service.ChangeWorld(ctx, instance, request, func(p minecraft.Progress) {
@@ -142,11 +149,13 @@ func (a *app) saveWorldEdit() {
 					job.Status = stageLabel(p)
 				}
 				job.Done, job.Total, job.FilesDone = p.Done, p.Total, p.FilesDone
+				a.bump(a.downloadsRev)
 				if a.worldEdit.request != viewID || !a.worldEdit.data.Open {
 					return
 				}
 				d := &a.worldEdit.data
 				d.Bytes, d.TotalBytes, d.Files = p.Done, p.Total, p.FilesDone
+				a.bump(a.dialogsRev)
 			})
 		}, mygo.Shell.TrashItem)
 		a.win.Update(func() {
@@ -159,6 +168,7 @@ func (a *app) saveWorldEdit() {
 				if err != nil && !errors.Is(err, context.Canceled) {
 					a.worldEdit.data.Error = err.Error()
 				}
+				a.bump(a.dialogsRev)
 			}
 			if err != nil {
 				return
@@ -166,11 +176,12 @@ func (a *app) saveWorldEdit() {
 			if current {
 				a.closeWorldEdit()
 			}
-			if a.page == pageInstances && a.pages.instances.DetailOpen() {
+			if a.page.Peek() == pageInstances && a.pages.instances.DetailOpen() {
 				selected, ok := a.pages.instances.Selected(a.installedList)
 				if ok && (selected.Key() == d.Key || selected.Key() == d.Target) {
 					a.releaseInstanceMedia()
 					a.inspectInstance(selected, true)
+					a.bump(a.instancesRev)
 				}
 			}
 		})
@@ -178,6 +189,12 @@ func (a *app) saveWorldEdit() {
 	})
 }
 
-func (a *app) worldEditView(c *ui.Context) {
-	page.WorldEdit(c, &a.worldEdit.data, a.saveWorldEdit, a.closeWorldEdit)
+func (a *app) worldEditView() {
+	page.WorldEdit(func() *page.WorldEditData {
+		a.dialogsRev.Get()
+		return &a.worldEdit.data
+	}, page.WorldEditActions{
+		Save:  a.saveWorldEdit,
+		Close: a.closeWorldEdit,
+	})
 }

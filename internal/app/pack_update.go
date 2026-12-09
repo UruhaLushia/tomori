@@ -9,8 +9,6 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/egoist/mygo/ui"
-
 	"github.com/UruhaLushia/tomori/internal/app/page"
 	"github.com/UruhaLushia/tomori/internal/launcher"
 	"github.com/UruhaLushia/tomori/internal/minecraft"
@@ -47,6 +45,7 @@ func (a *app) openPackUpdate(key string) {
 	s := &a.packUpdate
 	s.data = page.PackUpdateData{Open: true, Loading: true, Key: key, Name: instance.Name, Mode: 1}
 	a.pathBusy = true
+	a.bump(a.dialogsRev)
 	ctx, cancel := context.WithTimeout(a.ctx, 45*time.Second)
 	s.cancel = cancel
 	id := s.request
@@ -66,12 +65,14 @@ func (a *app) openPackUpdate(key string) {
 			}
 			if err != nil {
 				d.Error = err.Error()
+				a.bump(a.dialogsRev)
 				return
 			}
 			d.HasOrigin, d.Origin, d.Optional = true, header, header.Optional
 			if header.Source.Provider != "" {
 				d.Mode = 0
 			}
+			a.bump(a.dialogsRev)
 		})
 		if err != nil || header.Source.Provider == "" {
 			return
@@ -86,6 +87,7 @@ func (a *app) openPackUpdate(key string) {
 			if versionErr != nil && !operationCanceled(versionErr) {
 				s.data.Error = versionErr.Error()
 			}
+			a.bump(a.dialogsRev)
 		})
 	})
 }
@@ -111,6 +113,7 @@ func (a *app) closePackUpdate() {
 		a.closeDirectoryPicker()
 	}
 	a.pathBusy = a.pathDialogsOpen()
+	a.bump(a.dialogsRev)
 }
 
 func (a *app) changeUpdateSource() {
@@ -131,6 +134,7 @@ func (a *app) changeUpdateSource() {
 	s.data.Missing, s.local = nil, nil
 	s.data.LocalCount = 0
 	a.packUpdateSpace.close()
+	a.bump(a.dialogsRev)
 }
 
 func (a *app) inspectUpdatePack(path string, remote *packcatalog.Version) {
@@ -156,6 +160,7 @@ func (a *app) inspectUpdatePack(path string, remote *packcatalog.Version) {
 	}
 	link := s.data.URL
 	a.packUpdateSpace.close()
+	a.bump(a.dialogsRev)
 	service := a.newService()
 	a.workers.Go(func() {
 		defer cancel()
@@ -193,6 +198,7 @@ func (a *app) inspectUpdatePack(path string, remote *packcatalog.Version) {
 				if !errors.Is(err, context.Canceled) {
 					s.data.Error = err.Error()
 				}
+				a.bump(a.dialogsRev)
 				return
 			}
 			s.preview, s.archive, s.source = preview, archive, source
@@ -201,6 +207,7 @@ func (a *app) inspectUpdatePack(path string, remote *packcatalog.Version) {
 			s.data.OptionalAvailable = s.data.Deferred || slices.ContainsFunc(info.Files, func(file modpack.File) bool { return file.Optional })
 			old := s.data.Origin.Source
 			s.data.DifferentSource = old.Provider != "" && source.Provider != "" && (old.Provider != source.Provider || old.ProjectID != source.ProjectID)
+			a.bump(a.dialogsRev)
 		})
 	})
 }
@@ -214,6 +221,7 @@ func (a *app) preparePackUpdate() {
 	instance, ok := a.instanceByKey(d.Key)
 	if !ok {
 		d.Error = locales.InstanceDirectoryChangedRefreshAndTryAgain()
+		a.bump(a.dialogsRev)
 		return
 	}
 	request := launcher.PackUpdateRequest{Path: d.Path, Optional: d.Optional, LocalFiles: slices.Clone(s.local), Source: s.source, Archive: s.archive, Preview: s.preview, AllowDifferentSource: d.AllowDifferentSource}
@@ -225,6 +233,7 @@ func (a *app) preparePackUpdate() {
 	commands := make(chan map[string]modpack.UpdateChoice, 1)
 	s.decisions = commands
 	d.Busy, d.Error, d.Status = true, "", locales.CheckingFiles()
+	a.bump(a.dialogsRev)
 	id := s.request
 	service := a.newService()
 	jobProgress := a.progressHandler(token)
@@ -240,6 +249,7 @@ func (a *app) preparePackUpdate() {
 			}
 			if s.request == id && s.data.Open {
 				s.data.Status = label
+				a.bump(a.dialogsRev)
 			}
 		})
 	}
@@ -271,6 +281,7 @@ func (a *app) preparePackUpdate() {
 				if a.operationCurrent(token) {
 					a.operations[token].visible = false
 				}
+				a.bump(a.dialogsRev)
 			})
 			select {
 			case <-ctx.Done():
@@ -298,9 +309,11 @@ func (a *app) preparePackUpdate() {
 				if backup != "" {
 					s.data.Backup = backup
 				}
+				a.bump(a.dialogsRev)
 			}
 			if backup != "" {
 				a.scanInstalled()
+				a.bump(a.instancesRev)
 			}
 			a.loadPackRecoveries(false)
 		})
@@ -316,6 +329,7 @@ func (a *app) applyPackUpdate() {
 	choices := maps.Clone(s.data.Choices)
 	s.data.Busy, s.data.Error, s.data.Status = true, "", locales.UpdatingPackFiles()
 	a.packUpdateSpace.close()
+	a.bump(a.dialogsRev)
 	select {
 	case s.decisions <- choices:
 	default:
@@ -329,6 +343,7 @@ func (a *app) backPackUpdate() {
 	}
 	s.data.Busy, s.data.Status = true, locales.Canceling()
 	a.packUpdateSpace.close()
+	a.bump(a.dialogsRev)
 	a.cancelOperation(s.operation)
 }
 
@@ -343,6 +358,7 @@ func (a *app) supplementPackUpdate(paths []string) {
 		}
 	}
 	s.data.LocalCount = len(s.local)
+	a.bump(a.dialogsRev)
 }
 
 func (a *app) dropPackUpdate(paths []string) {
@@ -356,6 +372,7 @@ func (a *app) dropPackUpdate(paths []string) {
 	}
 	if len(paths) != 1 || !isPackFile(paths[0]) {
 		s.data.Error = locales.DropOneZipOrMrpackFile()
+		a.bump(a.dialogsRev)
 		return
 	}
 	s.data.Mode = 1
@@ -392,14 +409,17 @@ func (a *app) assessPackUpdateSpace() {
 	})
 }
 
-func (a *app) packUpdateView(c *ui.Context) {
+func (a *app) packUpdateView() {
 	s := &a.packUpdate
-	a.assessPackUpdateSpace()
-	s.data.Space = a.packUpdateSpace.data
-	a.pages.packUpdate.View(c, &s.data, page.PackUpdateActions{
+	a.pages.packUpdate.View(func() *page.PackUpdateData {
+		a.dialogsRev.Get()
+		a.assessPackUpdateSpace()
+		s.data.Space = a.packUpdateSpace.data
+		return &s.data
+	}, page.PackUpdateActions{
 		Close: a.closePackUpdate, Prepare: a.preparePackUpdate, Apply: a.applyPackUpdate, Back: a.backPackUpdate,
 		SourceChanged: a.changeUpdateSource, Drop: a.dropPackUpdate,
-		ChoicesChanged: func() { s.spaceRevision++ },
+		ChoicesChanged: func() { s.spaceRevision++; a.bump(a.dialogsRev) },
 		Choose:         func(v packcatalog.Version) { a.inspectUpdatePack("", &v) },
 		FetchURL:       func() { a.inspectUpdatePack("", nil) },
 		Browse: func() {

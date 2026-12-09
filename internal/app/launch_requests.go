@@ -68,6 +68,7 @@ func (a *app) drainLaunchRequests() {
 			}
 			a.goPage(pageInstances) // nav:request
 			a.pages.instances.Open(instance.Key())
+			a.bump(a.instancesRev)
 			continue
 		}
 		if a.instanceActive(instance.Key()) {

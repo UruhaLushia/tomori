@@ -9,8 +9,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
-
 	"github.com/UruhaLushia/tomori/internal/app/page"
 	"github.com/UruhaLushia/tomori/internal/instancecontent"
 	"github.com/UruhaLushia/tomori/internal/minecraft"
@@ -33,11 +31,15 @@ func (a *app) closeResourceImport() {
 	s.request++
 	s.data = page.ResourceImportData{}
 	a.pathBusy = a.pathDialogsOpen()
+	a.bump(a.dialogsRev)
 }
 
-func (a *app) resourceImportView(c *ui.Context) {
+func (a *app) resourceImportView() {
 	s := &a.resourceImport
-	page.ResourceImport(c, &s.data, page.ResourceImportActions{
+	page.ResourceImport(func() *page.ResourceImportData {
+		a.dialogsRev.Get()
+		return &s.data
+	}, page.ResourceImportActions{
 		Cancel:         a.closeResourceImport,
 		SelectInstance: a.selectResourceImportInstance,
 		SelectWorld:    a.selectResourceImportWorld,
@@ -59,8 +61,9 @@ func (a *app) startResourceImport(paths []string) {
 	s.cancel = cancel
 	s.data = page.ResourceImportData{Open: true, Loading: true}
 	a.pathBusy = true
+	a.bump(a.dialogsRev)
 	selected := ""
-	if a.page == pageInstances && a.pages.instances.CanGoBack() {
+	if a.page.Peek() == pageInstances && a.pages.instances.CanGoBack() {
 		if instance, ok := a.pages.instances.Selected(a.installedList); ok {
 			selected = instance.Key()
 		}
@@ -84,6 +87,7 @@ func (a *app) startResourceImport(paths []string) {
 			s.data.Loading = false
 			if len(problems) > 0 {
 				s.data.Error = errors.Join(problems...).Error()
+				a.bump(a.dialogsRev)
 				return
 			}
 			if slices.ContainsFunc(files, func(file resource.LocalFile) bool { return file.Kind == "" }) {
@@ -93,6 +97,7 @@ func (a *app) startResourceImport(paths []string) {
 					return
 				}
 				s.data.Error = locales.UnsupportedFileType()
+				a.bump(a.dialogsRev)
 				return
 			}
 			s.data.Files = files
@@ -102,6 +107,7 @@ func (a *app) startResourceImport(paths []string) {
 			}
 			s.data.Instances = slices.DeleteFunc(slices.Clone(a.installedList), func(instance minecraft.Instance) bool { return !instance.CanLaunch() })
 			s.data.Icons = a.icons.bitmaps
+			a.bump(a.dialogsRev)
 		})
 	})
 }
@@ -114,10 +120,12 @@ func (a *app) selectResourceImportInstance(key string) {
 	instance, ok := a.instanceByKey(key)
 	if !ok || !instance.CanLaunch() {
 		s.data.Error = locales.InvalidTargetInstance()
+		a.bump(a.dialogsRev)
 		return
 	}
 	if a.instanceInUse(key) {
 		s.data.Error = locales.InstanceIsInUse()
+		a.bump(a.dialogsRev)
 		return
 	}
 	s.data.Target = key
@@ -130,6 +138,7 @@ func (a *app) selectResourceImportInstance(key string) {
 	ctx, cancel := context.WithCancel(a.ctx)
 	s.cancel = cancel
 	s.data.Loading = true
+	a.bump(a.dialogsRev)
 	root := instance.ContentDirectory(a.cfg.GameForInstance(key).Isolate)
 	a.workers.Go(func() {
 		summary, err := instancecontent.Scan(ctx, root)
@@ -141,12 +150,14 @@ func (a *app) selectResourceImportInstance(key string) {
 			s.data.Loading = false
 			if err != nil {
 				s.data.Error = err.Error()
+				a.bump(a.dialogsRev)
 				return
 			}
 			s.data.Worlds = summary.Worlds
 			if len(s.data.Worlds) == 0 {
 				s.data.Error = locales.NoWorlds()
 			}
+			a.bump(a.dialogsRev)
 		})
 	})
 }
@@ -159,6 +170,7 @@ func (a *app) selectResourceImportWorld(path string) {
 	for _, world := range s.data.Worlds {
 		if world.Path == path {
 			s.data.World = filepath.Base(path)
+			a.bump(a.dialogsRev)
 			instance, ok := a.instanceByKey(s.data.Target)
 			if ok {
 				a.beginResourceImport(instance, s.data.World)
@@ -198,6 +210,7 @@ func (a *app) beginResourceImport(instance minecraft.Instance, world string) {
 			}
 			if a.instanceContent.data.Key == instance.Key() {
 				a.inspectInstance(instance, true)
+				a.bump(a.instancesRev)
 			}
 			if a.resources.data.Open && a.resources.instance.Key() == instance.Key() {
 				a.refreshResources()
