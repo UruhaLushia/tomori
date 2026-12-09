@@ -494,7 +494,7 @@ func (s *Service) installResourceVersions(ctx context.Context, instance minecraf
 	}
 	var changes []resource.Change
 	for i, item := range plan {
-		change := resource.Change{Kind: item.Kind, Path: tasks[i].Path, SHA1: item.SHA1, Disabled: item.Disabled}
+		change := resource.Change{Kind: item.Kind, Path: tasks[i].Path, Name: item.Name, SHA1: item.SHA1, Disabled: item.Disabled}
 		if world != nil {
 			change.Disabled = false
 		}
@@ -615,7 +615,7 @@ func resourceDownloadTasks(cacheDir string, plan []resourcecatalog.InstallFile) 
 			return nil, errors.New(locales.InvalidResourceDownloadUrl())
 		}
 		path := cache.FileIn(cacheDir, "downloads", hash)
-		tasks = append(tasks, download.Task{URL: item.URL, Path: path, SHA1: hash, Size: item.Size})
+		tasks = append(tasks, download.Task{URL: item.URL, Path: path, Name: item.Name, SHA1: hash, Size: item.Size})
 	}
 	return tasks, nil
 }

@@ -32,7 +32,7 @@ func (job *downloadJob) update(status string, progress *download.Progress) {
 		if _, exists := job.index[task.Path]; !exists {
 			job.index[task.Path] = len(job.data.Files)
 			job.data.Total += max(0, task.Size)
-			job.data.Files = append(job.data.Files, download.TaskProgress{Task: download.Task{Path: task.Path, Size: task.Size}, State: download.TaskQueued})
+			job.data.Files = append(job.data.Files, download.TaskProgress{Task: download.Task{Path: task.Path, Name: task.Name, Size: task.Size}, State: download.TaskQueued})
 		}
 	}
 	for _, file := range progress.Updates {
@@ -48,7 +48,7 @@ func (job *downloadJob) update(status string, progress *download.Progress) {
 			} else if previous.State == download.TaskCompleted && file.State != download.TaskCompleted {
 				job.data.FilesDone--
 			}
-			file.Task = download.Task{Path: file.Task.Path, Size: file.Task.Size}
+			file.Task = download.Task{Path: file.Task.Path, Name: file.Task.Name, Size: file.Task.Size}
 			job.data.Files[index] = file
 		}
 	}

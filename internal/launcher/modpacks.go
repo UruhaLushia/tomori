@@ -342,7 +342,7 @@ func (s *Service) preparePackFiles(ctx context.Context, files []modpack.File, lo
 		path := cache.FileIn(s.cacheDir, "downloads", strings.ToLower(f.SHA1))
 		sources[index] = path
 		if len(f.URLs) > 0 {
-			tasks = append(tasks, download.Task{URL: f.URLs[0], Mirrors: f.URLs[1:], Path: path, SHA1: f.SHA1, SHA512: f.SHA512, Size: f.Size})
+			tasks = append(tasks, download.Task{URL: f.URLs[0], Mirrors: f.URLs[1:], Path: path, Name: filepath.Base(f.Path), SHA1: f.SHA1, SHA512: f.SHA512, Size: f.Size})
 			continue
 		}
 		if s.packFileComplete(ctx, path, f) {

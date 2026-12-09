@@ -29,6 +29,9 @@ func (f *Client) FetchAllWithReuse(ctx context.Context, tasks []Task, workers in
 			if previous.SHA1 != t.SHA1 || previous.SHA512 != t.SHA512 || previous.Size != t.Size || previous.MaxSize != t.MaxSize {
 				return fmt.Errorf(locales.DownloadTargetConflict(), t.Path)
 			}
+			if previous.Name == "" {
+				previous.Name = t.Name
+			}
 			if previous.URL == "" {
 				previous.URL, t.URL = t.URL, ""
 			}

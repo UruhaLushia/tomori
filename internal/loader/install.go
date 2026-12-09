@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"path"
 	"strings"
 
 	"github.com/UruhaLushia/tomori/internal/cache"
@@ -85,7 +86,7 @@ func (i *Installer) Install(ctx context.Context, base *minecraft.VersionDetail, 
 	if len(checksum) != 40 {
 		return nil, fmt.Errorf(locales.CannotRetrieveChecksumForInstaller(), kind.String())
 	}
-	if err := i.Fetcher.FetchAll(ctx, []download.Task{{URL: repo + "/" + maven, Path: filename, SHA1: checksum}}, 1, i.downloadProgress); err != nil {
+	if err := i.Fetcher.FetchAll(ctx, []download.Task{{URL: repo + "/" + maven, Path: filename, Name: path.Base(maven), SHA1: checksum}}, 1, i.downloadProgress); err != nil {
 		return nil, err
 	}
 	return i.installForge(ctx, base, filename)

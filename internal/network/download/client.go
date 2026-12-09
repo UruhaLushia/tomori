@@ -3,6 +3,7 @@ package download
 import (
 	"context"
 	"net/http"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -35,10 +36,20 @@ type Task struct {
 	URL     string
 	Mirrors []string
 	Path    string
+	Name    string
 	SHA1    string
 	SHA512  string
 	Size    int64
 	MaxSize int64
+}
+
+// DisplayName returns Name when provided for content-addressed cache targets,
+// falling back to the destination path's basename.
+func (t Task) DisplayName() string {
+	if t.Name != "" {
+		return t.Name
+	}
+	return filepath.Base(t.Path)
 }
 
 func NewClient(client *httpclient.Client) *Client {

@@ -20,7 +20,7 @@ type Change struct {
 	Kind             Kind
 	Previous         *Entry
 	PreviousSHA1     string
-	Path, SHA1       string
+	Path, Name, SHA1 string
 	Disabled         bool
 	PreservePrevious bool
 }
@@ -64,12 +64,19 @@ func ApplyChanges(ctx context.Context, gameDir string, changes []Change) (_ *Tra
 		if !change.Kind.Valid() || !validHash(change.SHA1) || change.Previous != nil && !validHash(change.PreviousSHA1) {
 			return nil, errors.New(locales.InvalidResourceChecksum())
 		}
-		name := strings.TrimSuffix(filepath.Base(change.Path), ".disabled")
-		if err := fsutil.ValidateID(name); err != nil {
+		rawName := change.Name
+		if rawName == "" {
+			rawName = filepath.Base(change.Path)
+		}
+		if err := fsutil.ValidateID(rawName); err != nil {
 			return nil, err
 		}
-		if !change.Kind.Accepts(name, false) {
+		if !change.Kind.Accepts(rawName, false) {
 			return nil, errors.New(locales.UnsupportedFileType())
+		}
+		name := rawName
+		if change.Kind != DataPack {
+			name = strings.TrimSuffix(rawName, ".disabled")
 		}
 		r, err := t.openRoot(gameDir, change.Kind)
 		if err != nil {

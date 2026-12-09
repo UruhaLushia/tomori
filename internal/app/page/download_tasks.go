@@ -2,7 +2,6 @@ package page
 
 import (
 	"fmt"
-	"path/filepath"
 
 	"github.com/egoist/mygo/ui"
 
@@ -209,7 +208,7 @@ func (p *downloadTaskView) fileList(c *ui.Context, job DownloadJob) {
 func downloadFile(c *ui.Context, file download.TaskProgress) {
 	kit.LayoutMotion(ui.Column(c).FillWidth().Gap(4).Padding(8, 0)).Children(func() {
 		ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-			kit.Label(c, filepath.Base(file.Task.Path), kit.Body).Grow(1).MinWidth(0).MaxLines(1).Ellipsis("…")
+			kit.Label(c, file.Task.DisplayName(), kit.Body).Grow(1).MinWidth(0).MaxLines(1).Ellipsis("…")
 			kit.Label(c, fileStatus(file), kit.Body).TextColor(kit.Muted)
 		})
 		// Reserve the progress track's height while a file changes state.

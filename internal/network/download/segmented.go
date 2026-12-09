@@ -55,7 +55,7 @@ func (f *Client) fetchSegmented(ctx context.Context, url string, t Task, progres
 			return err
 		}
 		_ = os.Remove(output)
-		return fmt.Errorf(locales.SegmentedDownloadVerificationFailed(), filepath.Base(t.Path))
+		return fmt.Errorf(locales.SegmentedDownloadVerificationFailed(), t.DisplayName())
 	}
 	return fsutil.Publish(ctx, output, t.Path)
 }

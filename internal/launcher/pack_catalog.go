@@ -148,7 +148,7 @@ func (s *Service) FetchPack(ctx context.Context, v packcatalog.Version, progress
 		return "", errors.New(locales.DownloadThisFileInBrowserThenImportIt())
 	}
 	path := s.packCachePath(v)
-	if err := s.client.FetchAll(ctx, []download.Task{{URL: v.URL, Path: path, SHA1: v.SHA1, SHA512: v.SHA512, Size: v.Size}}, 1, progress); err != nil {
+	if err := s.client.FetchAll(ctx, []download.Task{{URL: v.URL, Path: path, Name: packFilename(v), SHA1: v.SHA1, SHA512: v.SHA512, Size: v.Size}}, 1, progress); err != nil {
 		return "", err
 	}
 	release, err := s.client.FilePermit(ctx)

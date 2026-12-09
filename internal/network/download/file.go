@@ -279,14 +279,14 @@ func copyVerified(ctx context.Context, t Task, source io.Reader, progress func(i
 	sha1OK := t.SHA1 == "" || strings.EqualFold(hex.EncodeToString(hash1.Sum(nil)), t.SHA1)
 	sha512OK := t.SHA512 == "" || strings.EqualFold(hex.EncodeToString(hash512.Sum(nil)), t.SHA512)
 	if !sha1OK {
-		return &verificationError{fmt.Sprintf(locales.VerificationFailed(), filepath.Base(t.Path))}
+		return &verificationError{fmt.Sprintf(locales.VerificationFailed(), t.DisplayName())}
 	}
 	if !sha512OK {
-		return &verificationError{fmt.Sprintf(locales.Sha512Mismatch(), filepath.Base(t.Path))}
+		return &verificationError{fmt.Sprintf(locales.Sha512Mismatch(), t.DisplayName())}
 	}
 	// A trusted checksum remains authoritative when upstream size metadata is stale.
 	if t.Size > 0 && n != t.Size && t.SHA1 == "" && t.SHA512 == "" {
-		return &verificationError{fmt.Sprintf(locales.SizeVerificationFailed(), filepath.Base(t.Path), n, t.Size)}
+		return &verificationError{fmt.Sprintf(locales.SizeVerificationFailed(), t.DisplayName(), n, t.Size)}
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -314,7 +314,7 @@ type sizeLimitError struct{ message string }
 func (e *sizeLimitError) Error() string { return e.message }
 
 func fileTooLarge(t Task) error {
-	return &sizeLimitError{fmt.Sprintf(locales.DownloadExceedsSizeLimit(), filepath.Base(t.Path))}
+	return &sizeLimitError{fmt.Sprintf(locales.DownloadExceedsSizeLimit(), t.DisplayName())}
 }
 
 type verificationError struct{ message string }
