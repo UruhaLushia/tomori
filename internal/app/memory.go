@@ -17,12 +17,15 @@ func (a *app) loadMemory() {
 				if a.ctx.Err() != nil {
 					return
 				}
+				prevMemory, prevError := a.memory, a.memoryError
 				if err != nil {
-					if a.memoryError == "" {
+					if prevError == "" {
 						a.logf(locales.MemoryReadFailed(), err)
 					}
 					a.memoryError = locales.FailedToReadMemoryInformation()
-					a.bump(a.memoryRev)
+					if a.memoryError != prevError {
+						a.bump(a.memoryRev)
+					}
 					return
 				}
 				a.memory, a.memoryError = memory, ""
@@ -31,7 +34,9 @@ func (a *app) loadMemory() {
 					a.saveConfig()
 					a.bump(a.cfgRev)
 				}
-				a.bump(a.memoryRev)
+				if a.memory != prevMemory || prevError != "" {
+					a.bump(a.memoryRev)
+				}
 			})
 			select {
 			case <-a.ctx.Done():

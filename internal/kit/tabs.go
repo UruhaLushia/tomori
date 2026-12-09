@@ -10,7 +10,7 @@ import (
 type ScrollTab struct {
 	Label    string
 	Icon     *ui.SVG
-	Selected bool
+	Selected any
 	Count    int
 	OnClick  func()
 }
@@ -118,16 +118,18 @@ func ScrollTabs(state *ScrollTabsState, tabs []ScrollTab) {
 				}
 			}
 			var el ui.Element
+			selected := tab.Selected
+			selectedFn := func() bool { return readAnyBool(selected) }
 			if tab.Icon != nil {
-				el = IconTab(tab.Icon, tab.Label, tab.Selected, onClick)
+				el = IconTab(tab.Icon, tab.Label, selectedFn, onClick)
 			} else {
-				el = NavTab(tab.Label, tab.Selected, onClick)
+				el = NavTab(tab.Label, selectedFn, onClick)
 			}
 			var ref ui.Element
 			el = el.Key(i).Style(style.NoShrink(true)).Ref(&ref).OnPointer(handleDrag)
 			state.tabs[tab.Label] = ref
 			state.order = append(state.order, tab.Label)
-			if tab.Selected && state.pending && state.reveal == i {
+			if ui.Untrack(selectedFn) && state.pending && state.reveal == i {
 				el.ScrollIntoView(ui.ScrollIntoViewOptions{})
 			}
 			if tab.Count > 0 {

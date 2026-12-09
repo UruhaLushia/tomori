@@ -344,7 +344,13 @@ func (p *Resources) local(data func() *ResourcesData, actions ResourcesActions) 
 	ui.Show(func() bool { return !data().Embedded }, func() {
 		p.localToolbar(data, actions, false)
 	})
-	visible := ui.NewMemoFunc(func() []resource.Entry { return p.filterEntries(data().Entries) }, nil)
+	visible := ui.NewMemoFunc(func() []resource.Entry { return p.filterEntries(data().Entries) }, func(x, y []resource.Entry) bool {
+		return slices.EqualFunc(x, y, func(a, b resource.Entry) bool {
+			return a.Relative == b.Relative && a.Enabled == b.Enabled && a.Size == b.Size &&
+				a.Version == b.Version && a.Problem == b.Problem &&
+				a.Name == b.Name && a.TranslatedName == b.TranslatedName && slices.Equal(a.Origins, b.Origins)
+		})
+	})
 	selectedCount := ui.NewMemo(func() int {
 		vis := visible.Get()
 		if p.selected.Len() == 0 {
@@ -619,17 +625,16 @@ func (p *Resources) filterEntries(entries []resource.Entry) []resource.Entry {
 	cacheKey := query + "\x00" + status + "\x00" + sortBy
 	if source != p.filterSource || len(entries) != p.filterCount || cacheKey != p.filterQuery {
 		p.filterSource, p.filterCount, p.filterQuery = source, len(entries), cacheKey
-		clear(p.filtered)
-		p.filtered = p.filtered[:0]
+		filtered := make([]resource.Entry, 0, len(entries))
 		for _, entry := range entries {
 			if status == "enabled" && !entry.Enabled || status == "disabled" && entry.Enabled {
 				continue
 			}
 			if strings.Contains(strings.ToLower(entry.Name+" "+entry.File+" "+entry.ID+" "+entry.TranslatedName+" "+entry.SearchAliases), query) {
-				p.filtered = append(p.filtered, entry)
+				filtered = append(filtered, entry)
 			}
 		}
-		slices.SortStableFunc(p.filtered, func(a, b resource.Entry) int {
+		slices.SortStableFunc(filtered, func(a, b resource.Entry) int {
 			switch sortBy {
 			case "file":
 				return strings.Compare(a.File, b.File)
@@ -644,6 +649,7 @@ func (p *Resources) filterEntries(entries []resource.Entry) []resource.Entry {
 			}
 			return strings.Compare(strings.ToLower(a.DisplayName()), strings.ToLower(b.DisplayName()))
 		})
+		p.filtered = filtered
 	}
 	return p.filtered
 }

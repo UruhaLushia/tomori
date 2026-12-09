@@ -74,7 +74,7 @@ func StatBlock[L, V ui.StringValue](label L, value V, onClick func()) ui.Element
 func Property[L, V ui.StringValue](label L, value V) ui.Element {
 	return ui.Row().Style(s.Width(s.Fill), scaledHeight(32, Body), s.Gap(12), s.Align(s.Center)).Children(func() {
 		Line(label, Caption).Style(s.Width(W(72)), s.NoShrink(true))
-		Label(func() string { return MiddleEllipsis(readString(value), 48) }, Body).Style(s.Grow(1), s.Basis(0), s.MinWidth(0)).Selectable().Tooltip(value)
+		Label(func() string { return MiddleEllipsis(ReadString(value), 48) }, Body).Style(s.Grow(1), s.Basis(0), s.MinWidth(0)).Selectable().Tooltip(value)
 	})
 }
 

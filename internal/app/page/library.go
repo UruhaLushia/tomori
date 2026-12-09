@@ -110,15 +110,15 @@ func overviewCard(key, title string, watermark func() *ui.SVG, trailing func(), 
 	})
 }
 
-func overviewFact(icon *ui.SVG, label, value, detail string) {
+func overviewFact[V, D ui.StringValue](icon *ui.SVG, label string, value V, detail D) {
 	ui.Row().Style(s.Grow(1), s.Basis(kit.W(180)), s.MinWidth(0), s.Gap(12), s.Align(s.Center)).Children(func() {
 		kit.IconBadge(icon, 40, kit.AccentText)
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 			kit.Line(label, kit.Caption)
 			kit.Line(value, kit.Strong)
-			if detail != "" {
+			ui.Show(func() bool { return kit.ReadString(detail) != "" }, func() {
 				kit.Line(detail, kit.Caption)
-			}
+			})
 		})
 	})
 }
@@ -126,26 +126,32 @@ func overviewFact(icon *ui.SVG, label, value, detail string) {
 func overviewInfo(vFn func() minecraft.Instance, data func() InstancesData) {
 	overviewCard("info", locales.Information(), nil, nil, func() {
 		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(16)).Children(func() {
-			ui.Dynamic(func() {
+			overviewFact(kit.Cube, locales.GameVersion(), func() string { return vFn().GameVersion }, func() string {
+				if loader := vFn().Loader; loader != "" {
+					return loader
+				}
+				return locales.Vanilla()
+			})
+			overviewFact(kit.Clock, locales.PlayTime(), func() string {
 				v, d := vFn(), data()
-				loader := v.Loader
-				if loader == "" {
-					loader = locales.Vanilla()
-				}
-				overviewFact(kit.Cube, locales.GameVersion(), v.GameVersion, loader)
 				stat := d.Statistics[v.Key()]
-				played := locales.NotPlayedYet()
 				if stat.Seconds > 0 || !stat.LastPlayed.IsZero() {
-					played = playDuration(float64(stat.Seconds))
+					return playDuration(float64(stat.Seconds))
 				}
-				overviewFact(kit.Clock, locales.PlayTime(), played, "")
-				if when := relativePlayTime(stat.LastPlayed); when != "" {
-					overviewFact(kit.Play, locales.LastPlayed(), when, "")
-				}
-				if v.PackFormat != "" {
-					overviewFact(kit.Layers, locales.Modpack(), v.PackFormat, v.PackVersion)
-				}
-				overviewFact(kit.Folder, locales.Source3(), v.SourceName, kit.MiddleEllipsis(instanceRoot(v, d), 32))
+				return locales.NotPlayedYet()
+			}, "")
+			lastPlayedFn := func() string {
+				v, d := vFn(), data()
+				return relativePlayTime(d.Statistics[v.Key()].LastPlayed)
+			}
+			ui.Show(func() bool { return lastPlayedFn() != "" }, func() {
+				overviewFact(kit.Play, locales.LastPlayed(), lastPlayedFn, "")
+			})
+			ui.Show(func() bool { return vFn().PackFormat != "" }, func() {
+				overviewFact(kit.Layers, locales.Modpack(), func() string { return vFn().PackFormat }, func() string { return vFn().PackVersion })
+			})
+			overviewFact(kit.Folder, locales.Source3(), func() string { return vFn().SourceName }, func() string {
+				return kit.MiddleEllipsis(instanceRoot(vFn(), data()), 32)
 			})
 		})
 	}).Style(s.Width(s.Fill))

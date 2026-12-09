@@ -118,7 +118,11 @@ func (p *Resources) onlineFullPage(data func() *ResourcesData, actions Resources
 					}
 					out[len(hits)] = onlineHitItem{end: true}
 					return out
-				}, nil)
+				}, func(x, y []onlineHitItem) bool {
+					return slices.EqualFunc(x, y, func(a, b onlineHitItem) bool {
+						return a.end == b.end && a.project.ID == b.project.ID
+					})
+				})
 				visible := make(map[string]struct{})
 				ui.List(items, func(it onlineHitItem) string {
 					if it.end {
@@ -127,11 +131,21 @@ func (p *Resources) onlineFullPage(data func() *ResourcesData, actions Resources
 					return it.project.ID
 				}, func(it onlineHitItem, _ ui.ListRow) {
 					if it.end {
-						ui.Dynamic(func() {
+						type listEndState struct {
+							count   int
+							loading bool
+							err     string
+							more    bool
+						}
+						ui.DynamicOn(func() listEndState {
 							d := data()
 							count := len(d.Search.Hits)
-							more := count < d.Search.Total
-							kit.ListEnd(count, d.Loading, d.Error, more, func() { actions.Search(d.Query, d.SearchOffset) })
+							return listEndState{count: count, loading: d.Loading, err: d.Error, more: count < d.Search.Total}
+						}, func(st listEndState) {
+							kit.ListEnd(st.count, st.loading, st.err, st.more, func() {
+								d := ui.Untrack(data)
+								actions.Search(d.Query, d.SearchOffset)
+							})
 						})
 						return
 					}
@@ -143,37 +157,52 @@ func (p *Resources) onlineFullPage(data func() *ResourcesData, actions Resources
 							actions.ReleaseVideos(visible)
 						}
 					})
-					ui.Dynamic(func() {
-						d := data()
-						installed, number := installedProject(d.Entries, project)
-						kit.ListRow(kit.Row{
-							Title:    project.DisplayName(),
-							Subtitle: project.DisplayDescription(),
-							Lead: func() {
+					kit.ListRow(kit.Row{
+						Title:    project.DisplayName(),
+						Subtitle: project.DisplayDescription(),
+						Lead: func() {
+							type mediaKey struct {
+								bmp *ui.Bitmap
+								vid *ui.VideoPlayer
+							}
+							ui.DynamicOn(func() mediaKey {
+								d := data()
 								if actions.EnsureVideo != nil {
 									actions.EnsureVideo(project.ID)
 								}
-								kit.ProjectIcon(d.Icons[project.ID], 32, d.Videos[project.ID])
-							},
-							Badge: func() {
-								if project.Author != "" {
-									kit.Line(project.Author, kit.Caption).Style(s.MinWidth(0), s.Shrink(100))
+								return mediaKey{bmp: d.Icons[project.ID], vid: d.Videos[project.ID]}
+							}, func(m mediaKey) {
+								kit.ProjectIcon(m.bmp, 32, m.vid)
+							})
+						},
+						Badge: func() {
+							if project.Author != "" {
+								kit.Line(project.Author, kit.Caption).Style(s.MinWidth(0), s.Shrink(100))
+							}
+							resourceProjectBadges(project)
+							type installedKey struct {
+								installed bool
+								number    string
+							}
+							ui.DynamicOn(func() installedKey {
+								installed, number := installedProject(data().Entries, project)
+								return installedKey{installed: installed, number: number}
+							}, func(st installedKey) {
+								if !st.installed {
+									return
 								}
-								resourceProjectBadges(project)
-								if installed {
-									label := locales.Installed3()
-									if number != "" {
-										label = locales.Installed4() + number
-									}
-									kit.Badge(label, kit.AccentTone)
+								label := locales.Installed3()
+								if st.number != "" {
+									label = locales.Installed4() + st.number
 								}
-							},
-							OnClick: func() { actions.Versions(project) },
-						}, func(bool) {
-							ui.Show(func() bool { return !kit.Compact() }, func() {
-								ui.Column().Style(s.Width(kit.W(120)), s.NoShrink(true), s.Align(s.End)).Children(func() {
-									kit.Line(downloadCount(project.Downloads)+" "+locales.Downloads6(), kit.Caption)
-								})
+								kit.Badge(label, kit.AccentTone)
+							})
+						},
+						OnClick: func() { actions.Versions(project) },
+					}, func(bool) {
+						ui.Show(func() bool { return !kit.Compact() }, func() {
+							ui.Column().Style(s.Width(kit.W(120)), s.NoShrink(true), s.Align(s.End)).Children(func() {
+								kit.Line(downloadCount(project.Downloads)+" "+locales.Downloads6(), kit.Caption)
 							})
 						})
 					})
@@ -361,7 +390,9 @@ func (p *Resources) versionsFullPage(data func() *ResourcesData, actions Resourc
 			kit.Segmented(p.conflictChoice, locales.ReplaceExisting(), locales.KeepDisabled2())
 		})
 	})
-	versions := ui.NewMemoFunc(func() []resourcecatalog.Version { return p.filteredVersions(data()) }, nil)
+	versions := ui.NewMemoFunc(func() []resourcecatalog.Version { return p.filteredVersions(data()) }, func(x, y []resourcecatalog.Version) bool {
+		return slices.EqualFunc(x, y, func(a, b resourcecatalog.Version) bool { return a.ID == b.ID })
+	})
 	type verStage int
 	const (
 		verList verStage = iota
@@ -407,7 +438,11 @@ func (p *Resources) versionsFullPage(data func() *ResourcesData, actions Resourc
 					}
 					out[len(vs)] = verItem{end: true}
 					return out
-				}, nil)
+				}, func(x, y []verItem) bool {
+					return slices.EqualFunc(x, y, func(a, b verItem) bool {
+						return a.end == b.end && a.v.ID == b.v.ID
+					})
+				})
 				ui.List(listItems, func(it verItem) string {
 					if it.end {
 						return "versions-end"
@@ -415,55 +450,65 @@ func (p *Resources) versionsFullPage(data func() *ResourcesData, actions Resourc
 					return it.v.ID
 				}, func(it verItem, _ ui.ListRow) {
 					if it.end {
-						ui.Dynamic(func() {
-							kit.ListEnd(len(versions.Get()), false, "", false, nil)
+						ui.DynamicOn(func() int { return len(versions.Get()) }, func(count int) {
+							kit.ListEnd(count, false, "", false, nil)
 						})
 						return
 					}
 					v := it.v
-					ui.Dynamic(func() {
-						d := data()
-						installed, _, current := installedVersion(d.Entries, v)
-						label, badge := locales.Install(), ""
-						if installed {
-							if current {
-								label, badge = locales.Reinstall(), locales.CurrentVersion()
-							} else if p.conflictChoice.Get() == 0 {
-								label = locales.Replace()
-							} else {
-								label = locales.InstallAlongside()
-							}
-						}
+					stateFn := func() (installed, current bool) {
+						installed, _, current = installedVersion(data().Entries, v)
+						return installed, current
+					}
+					action := func() {
 						if !v.Downloadable && v.Website != "" {
-							label = locales.DownloadInBrowser()
+							_ = mygo.Shell.OpenExternal(v.Website)
+						} else {
+							p.requestInstall(v, ui.Untrack(data), actions)
 						}
-						action := func() {
-							if !v.Downloadable && v.Website != "" {
-								_ = mygo.Shell.OpenExternal(v.Website)
-							} else {
-								p.requestInstall(v, data(), actions)
+					}
+					title := v.Number
+					if title == "" {
+						title = v.Name
+					}
+					deps := locales.NoDependencies()
+					if len(v.Dependencies) > 0 {
+						deps = fmt.Sprintf(locales.Dependencies(), len(v.Dependencies))
+					}
+					kit.VersionRow(kit.VersionRowData{
+						Title:    title,
+						Subtitle: kit.MetaLine(v.Name, deps),
+						Channel:  typeChannel(v.Channel),
+						Tone:     channelTone(v.Channel),
+						Badge: func() string {
+							if _, current := stateFn(); current {
+								return locales.CurrentVersion()
 							}
-						}
-						title := v.Number
-						if title == "" {
-							title = v.Name
-						}
-						deps := locales.NoDependencies()
-						if len(v.Dependencies) > 0 {
-							deps = fmt.Sprintf(locales.Dependencies(), len(v.Dependencies))
-						}
-						kit.VersionRow(kit.VersionRowData{
-							Title:         title,
-							Subtitle:      kit.MetaLine(v.Name, deps),
-							Channel:       typeChannel(v.Channel),
-							Tone:          channelTone(v.Channel),
-							Badge:         badge,
-							Compatibility: kit.MetaLine(strings.Join(v.GameVersions, " / "), strings.Join(v.Loaders, " / ")),
-							Detail:        kit.MetaLine(v.Published.Format("2006-01-02"), formatVersionSize(v.Size)),
-							Action:        label,
-							Disabled:      d.Busy || d.EntriesLoading,
-						}, action)
-					})
+							return ""
+						},
+						Compatibility: kit.MetaLine(strings.Join(v.GameVersions, " / "), strings.Join(v.Loaders, " / ")),
+						Detail:        kit.MetaLine(v.Published.Format("2006-01-02"), formatVersionSize(v.Size)),
+						Action: func() string {
+							if !v.Downloadable && v.Website != "" {
+								return locales.DownloadInBrowser()
+							}
+							installed, current := stateFn()
+							switch {
+							case !installed:
+								return locales.Install()
+							case current:
+								return locales.Reinstall()
+							case p.conflictChoice.Get() == 0:
+								return locales.Replace()
+							default:
+								return locales.InstallAlongside()
+							}
+						},
+						Disabled: func() bool {
+							d := data()
+							return d.Busy || d.EntriesLoading
+						},
+					}, action)
 				}).Scrollbars(false).Key("resource-versions").
 					Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0), s.Margin(0, -8))
 			})

@@ -157,7 +157,11 @@ func (p *PackBrowser) listBody(d func() *PackBrowserData, a PackBrowserActions) 
 					}
 					out[len(projects)] = packListItem{end: true}
 					return out
-				}, nil)
+				}, func(x, y []packListItem) bool {
+					return slices.EqualFunc(x, y, func(a, b packListItem) bool {
+						return a.end == b.end && a.project.ID == b.project.ID
+					})
+				})
 				visible := make(map[string]struct{})
 				ui.List(items, func(it packListItem) string {
 					if it.end {
@@ -166,11 +170,18 @@ func (p *PackBrowser) listBody(d func() *PackBrowserData, a PackBrowserActions) 
 					return it.project.ID
 				}, func(it packListItem, _ ui.ListRow) {
 					if it.end {
-						ui.Dynamic(func() {
+						type listEndState struct {
+							count   int
+							loading bool
+							err     string
+							more    bool
+						}
+						ui.DynamicOn(func() listEndState {
 							data := d()
 							count := len(data.Result.Projects)
-							more := count < data.Result.Total
-							kit.ListEnd(count, data.Loading, data.Error, more, func() { a.Page(data.Filter.Offset) })
+							return listEndState{count: count, loading: data.Loading, err: data.Error, more: count < data.Result.Total}
+						}, func(st listEndState) {
+							kit.ListEnd(st.count, st.loading, st.err, st.more, func() { a.Page(ui.Untrack(d).Filter.Offset) })
 						})
 						return
 					}
@@ -182,24 +193,30 @@ func (p *PackBrowser) listBody(d func() *PackBrowserData, a PackBrowserActions) 
 							a.ReleaseVideos(visible)
 						}
 					})
-					ui.Dynamic(func() {
-						data := d()
-						kit.ListRow(kit.Row{
-							Title:    project.Name,
-							Subtitle: project.Description,
-							Tags:     strings.Join(project.Categories, " · "),
-							Lead: func() {
+					kit.ListRow(kit.Row{
+						Title:    project.Name,
+						Subtitle: project.Description,
+						Tags:     strings.Join(project.Categories, " · "),
+						Lead: func() {
+							type mediaKey struct {
+								bmp *ui.Bitmap
+								vid *ui.VideoPlayer
+							}
+							ui.DynamicOn(func() mediaKey {
+								data := d()
 								if a.EnsureVideo != nil {
 									a.EnsureVideo(project.ID)
 								}
-								kit.ProjectIcon(data.Icons[project.ID], 32, data.Videos[project.ID])
-							},
-							OnClick: func() { a.Versions(project) },
-						}, func(bool) {
-							ui.Show(func() bool { return !kit.Compact() }, func() {
-								ui.Column().Style(s.Width(kit.W(120)), s.NoShrink(true), s.Align(s.End)).Children(func() {
-									kit.Line(downloadCount(project.Downloads)+" "+locales.Downloads6(), kit.Caption)
-								})
+								return mediaKey{bmp: data.Icons[project.ID], vid: data.Videos[project.ID]}
+							}, func(m mediaKey) {
+								kit.ProjectIcon(m.bmp, 32, m.vid)
+							})
+						},
+						OnClick: func() { a.Versions(project) },
+					}, func(bool) {
+						ui.Show(func() bool { return !kit.Compact() }, func() {
+							ui.Column().Style(s.Width(kit.W(120)), s.NoShrink(true), s.Align(s.End)).Children(func() {
+								kit.Line(downloadCount(project.Downloads)+" "+locales.Downloads6(), kit.Caption)
 							})
 						})
 					})
@@ -351,7 +368,9 @@ func (p *PackBrowser) detail(d func() *PackBrowserData, a PackBrowserActions) {
 			out = append(out, v)
 		}
 		return out
-	}, nil)
+	}, func(x, y []packcatalog.Version) bool {
+		return slices.EqualFunc(x, y, func(a, b packcatalog.Version) bool { return a.ID == b.ID })
+	})
 	type detailStage int
 	const (
 		detailList detailStage = iota
@@ -386,7 +405,11 @@ func (p *PackBrowser) detail(d func() *PackBrowserData, a PackBrowserActions) {
 					}
 					out[len(vs)] = packVerItem{end: true}
 					return out
-				}, nil)
+				}, func(x, y []packVerItem) bool {
+					return slices.EqualFunc(x, y, func(a, b packVerItem) bool {
+						return a.end == b.end && a.v.ID == b.v.ID
+					})
+				})
 				ui.List(listItems, func(it packVerItem) string {
 					if it.end {
 						return "pack-versions-end"
@@ -394,53 +417,57 @@ func (p *PackBrowser) detail(d func() *PackBrowserData, a PackBrowserActions) {
 					return it.v.ID
 				}, func(it packVerItem, _ ui.ListRow) {
 					if it.end {
-						ui.Dynamic(func() {
-							kit.ListEnd(len(versions.Get()), false, "", false, nil)
+						ui.DynamicOn(func() int { return len(versions.Get()) }, func(count int) {
+							kit.ListEnd(count, false, "", false, nil)
 						})
 						return
 					}
 					v := it.v
-					ui.Dynamic(func() {
+					progressFn := func() kit.InstallProgress {
 						data := d()
-						label := locales.Install()
+						if data.InstallStatus == nil {
+							return kit.InstallProgress{}
+						}
+						return data.InstallStatus(v.OperationKey())
+					}
+					label := locales.Install()
+					if v.URL == "" {
+						label = locales.DownloadInBrowser()
+					}
+					title := v.Filename
+					if title == "" {
+						title = v.Number
+					}
+					if title == "" {
+						title = v.Name
+					}
+					website := func() string {
+						if data := d(); data.Project != nil {
+							return data.Project.Website
+						}
+						return ""
+					}
+					kit.VersionRow(kit.VersionRowData{
+						Title:         title,
+						Subtitle:      v.Name,
+						Channel:       locales.Release(),
+						Tone:          kit.SuccessTone,
+						Compatibility: kit.MetaLine(strings.Join(v.GameVersions, " / "), strings.Join(v.Loaders, " / ")),
+						Detail:        kit.MetaLine(v.Published.Format("2006-01-02"), fmt.Sprintf("%.1f MiB", float64(v.Size)/(1<<20))),
+						Action:        label,
+						Installing:    progressFn,
+						Disabled: func() bool {
+							return progressFn().Active || v.URL == "" && website() == ""
+						},
+					}, func() {
+						if ui.Untrack(progressFn).Active {
+							return
+						}
 						if v.URL == "" {
-							label = locales.DownloadInBrowser()
+							_ = mygo.Shell.OpenExternal(strings.TrimRight(ui.Untrack(website), "/") + "/files/" + v.ID)
+							return
 						}
-						title := v.Filename
-						if title == "" {
-							title = v.Number
-						}
-						if title == "" {
-							title = v.Name
-						}
-						progress := kit.InstallProgress{}
-						if data.InstallStatus != nil {
-							progress = data.InstallStatus(v.OperationKey())
-						}
-						website := ""
-						if data.Project != nil {
-							website = data.Project.Website
-						}
-						kit.VersionRow(kit.VersionRowData{
-							Title:         title,
-							Subtitle:      v.Name,
-							Channel:       locales.Release(),
-							Tone:          kit.SuccessTone,
-							Compatibility: kit.MetaLine(strings.Join(v.GameVersions, " / "), strings.Join(v.Loaders, " / ")),
-							Detail:        kit.MetaLine(v.Published.Format("2006-01-02"), fmt.Sprintf("%.1f MiB", float64(v.Size)/(1<<20))),
-							Action:        label,
-							Installing:    progress,
-							Disabled:      progress.Active || v.URL == "" && website == "",
-						}, func() {
-							if progress.Active {
-								return
-							}
-							if v.URL == "" {
-								_ = mygo.Shell.OpenExternal(strings.TrimRight(website, "/") + "/files/" + v.ID)
-								return
-							}
-							a.Choose(v)
-						})
+						a.Choose(v)
 					})
 				}).Scrollbars(false).Key("pack-versions").
 					Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0), s.Margin(0, -8))

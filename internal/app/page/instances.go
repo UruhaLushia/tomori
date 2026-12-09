@@ -2,7 +2,6 @@ package page
 
 import (
 	"fmt"
-	"reflect"
 	"slices"
 	"strings"
 
@@ -356,6 +355,17 @@ type instanceListRow struct {
 	items []minecraft.Instance
 }
 
+func instanceRowEqual(m, n minecraft.Instance) bool {
+	return m.VersionSummary == n.VersionSummary &&
+		m.Name == n.Name && m.GameVersion == n.GameVersion && m.Loader == n.Loader &&
+		m.GameDir == n.GameDir && m.InstanceDir == n.InstanceDir &&
+		m.SourceDir == n.SourceDir && m.SourceName == n.SourceName &&
+		m.Format == n.Format && m.Description == n.Description &&
+		m.PackFormat == n.PackFormat && m.PackVersion == n.PackVersion &&
+		m.IconKey == n.IconKey && m.PackSource == n.PackSource &&
+		slices.Equal(m.Loaders, n.Loaders)
+}
+
 func (p *Instances) inlineLibrary(data func() InstancesData, actions InstancesActions) {
 	visibleFn := func() []minecraft.Instance { return p.filterInstances(data().Installed) }
 	ui.Watch(func() string {
@@ -449,7 +459,7 @@ func (p *Instances) instanceList(installedFn func() []minecraft.Instance, data f
 		return rows
 	}, func(a, b []instanceListRow) bool {
 		return slices.EqualFunc(a, b, func(x, y instanceListRow) bool {
-			return x.index == y.index && x.cols == y.cols && x.last == y.last && reflect.DeepEqual(x.items, y.items)
+			return x.index == y.index && x.cols == y.cols && x.last == y.last && slices.EqualFunc(x.items, y.items, instanceRowEqual)
 		})
 	})
 
@@ -689,13 +699,13 @@ func (p *Instances) filterInstances(installed []minecraft.Instance) []minecraft.
 	source := &installed[0]
 	if source != p.filterSource || len(installed) != p.filterCount || query != p.filterQuery {
 		p.filterSource, p.filterCount, p.filterQuery = source, len(installed), query
-		clear(p.filtered)
-		p.filtered = p.filtered[:0]
+		filtered := make([]minecraft.Instance, 0, len(installed))
 		for _, instance := range installed {
 			if strings.Contains(strings.ToLower(instance.Name+" "+instance.GameVersion+" "+instance.Loader+" "+instance.SourceName), query) {
-				p.filtered = append(p.filtered, instance)
+				filtered = append(filtered, instance)
 			}
 		}
+		p.filtered = filtered
 	}
 	return p.filtered
 }

@@ -1,7 +1,6 @@
 package kit
 
 import (
-	"reflect"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -16,21 +15,12 @@ type SelectOption[T comparable] struct {
 	Hint     string
 }
 
-func readString[V ui.StringValue](v V) string {
-	switch x := any(v).(type) {
-	case string:
-		return x
-	case func() string:
-		return x()
-	case *ui.Signal[string]:
-		return x.Get()
-	case *ui.Memo[string]:
-		return x.Get()
-	case *ui.Async[string]:
-		return x.Get()
-	default:
-		return reflect.ValueOf(v).String()
+func ReadString[V ui.StringValue](v V) string {
+	static, get := readAnyString(v)
+	if get != nil {
+		return get()
 	}
+	return static
 }
 
 func readList[T any, O ui.ListValue[T]](v O) []T {
@@ -90,7 +80,7 @@ func Select[T comparable, O ui.ListValue[SelectOption[T]], L ui.StringValue](val
 
 func FilterSelect[T comparable, O ui.ListValue[SelectOption[T]], L ui.StringValue](value *ui.Signal[T], label L, options O, popupWidth float32, change func()) ui.Element {
 	return selectControl(value, label, options, 0, popupWidth, func() bool {
-		lbl := readString(label)
+		lbl := ReadString(label)
 		return strings.Contains(lbl, "跟随") || strings.Contains(lbl, "Follow")
 	}, change)
 }
@@ -108,7 +98,7 @@ func FilterPopover[L ui.StringValue, D ui.BoolValue](label L, derived D, open *u
 	).Role(ui.RoleMenuButton).OnClick(func() { open.Set(!open.Peek()) })
 
 	trigger.Tooltip(func() string {
-		lbl := readString(label)
+		lbl := ReadString(label)
 		if middleFit(lbl, W(200)) != lbl {
 			return lbl
 		}
@@ -116,7 +106,7 @@ func FilterPopover[L ui.StringValue, D ui.BoolValue](label L, derived D, open *u
 	})
 
 	trigger.Children(func() {
-		Line(func() string { return middleFit(readString(label), W(200)) }, Body).Style(
+		Line(func() string { return middleFit(ReadString(label), W(200)) }, Body).Style(
 			s.SingleLine(true), s.NoShrink(true),
 			s.TextColor(Text),
 			s.When(isDerived, s.TextColor(AccentText)),
@@ -189,7 +179,7 @@ func selectControl[T comparable, O ui.ListValue[SelectOption[T]], L ui.StringVal
 		s.Pressed(s.Background(Press)),
 		ui.Animate(&ui.Transition{Animation: MotionFast, Colors: true}),
 	).Label(label).Tooltip(func() string {
-		lbl := readString(label)
+		lbl := ReadString(label)
 		_, _, _, droppedPrefix := fitSelectLabel(lbl, width, triggerSize, winSize)
 		if droppedPrefix {
 			return lbl
@@ -202,7 +192,7 @@ func selectControl[T comparable, O ui.ListValue[SelectOption[T]], L ui.StringVal
 
 	trigger.Children(func() {
 		ui.Spans(func() []ui.Span {
-			lbl := readString(label)
+			lbl := ReadString(label)
 			prefix, _, shown, _ := fitSelectLabel(lbl, width, triggerSize, winSize)
 			ink := Text
 			if isDerived() {
@@ -227,7 +217,7 @@ func selectControl[T comparable, O ui.ListValue[SelectOption[T]], L ui.StringVal
 			s.When(width > 0, s.Grow(1)),
 			s.When(width <= 0, s.NoShrink(true)),
 		).Tooltip(func() string {
-			lbl := readString(label)
+			lbl := ReadString(label)
 			_, text, shown, _ := fitSelectLabel(lbl, width, triggerSize, winSize)
 			if shown != text {
 				return text

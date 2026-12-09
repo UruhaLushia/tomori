@@ -135,7 +135,7 @@ func SettingRow[S ui.StringValue](label string, hint S, control func()) ui.Eleme
 	return row.Children(func() {
 		ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(W(120))).Children(func() {
 			Line(label, Body)
-			ui.Show(func() bool { return readString(hint) != "" }, func() {
+			ui.Show(func() bool { return ReadString(hint) != "" }, func() {
 				Label(hint, Caption).Style(s.MaxLines(2), s.NoWrap(false))
 			})
 		})
@@ -152,7 +152,7 @@ func PageHeader[C ui.StringValue](title string, count C, tabs, actions func()) u
 					if title != "" {
 						Label(title, Heading).Style(s.NoShrink(true))
 					}
-					ui.Show(func() bool { return readString(count) != "" }, func() {
+					ui.Show(func() bool { return ReadString(count) != "" }, func() {
 						Label(count, Caption).Style(s.NoShrink(true))
 					})
 				})
@@ -175,7 +175,7 @@ func PageHeader[C ui.StringValue](title string, count C, tabs, actions func()) u
 				if title != "" {
 					Label(title, Heading).Style(s.NoShrink(true))
 				}
-				ui.Show(func() bool { return readString(count) != "" }, func() {
+				ui.Show(func() bool { return ReadString(count) != "" }, func() {
 					Label(count, Caption).Style(s.NoShrink(true))
 				})
 			})

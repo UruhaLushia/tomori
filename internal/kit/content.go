@@ -39,6 +39,39 @@ func readBool[B ui.BoolValue](v B) bool {
 	return readAnyBool(v)
 }
 
+func readAnyString(v any) (string, func() string) {
+	switch x := v.(type) {
+	case nil:
+		return "", nil
+	case string:
+		return x, nil
+	case func() string:
+		return "", x
+	case *ui.Signal[string]:
+		return "", x.Get
+	case *ui.Memo[string]:
+		return "", x.Get
+	case *ui.Async[string]:
+		return "", x.Get
+	default:
+		if rv := reflect.ValueOf(v); rv.Kind() == reflect.String {
+			return rv.String(), nil
+		}
+		return "", nil
+	}
+}
+
+func installProgressGetter(v any) (InstallProgress, func() InstallProgress) {
+	switch x := v.(type) {
+	case InstallProgress:
+		return x, nil
+	case func() InstallProgress:
+		return InstallProgress{}, x
+	default:
+		return InstallProgress{}, nil
+	}
+}
+
 func readFloat[F ui.FloatValue](v F) float64 {
 	switch x := any(v).(type) {
 	case float64:
@@ -173,17 +206,22 @@ func IdentityHeader(id Identity, onToggle func(), actions func()) ui.Element {
 }
 
 type Row struct {
-	Key                   any
-	Lead                  func()
-	Title, Subtitle, Tags string
-	Badge                 func()
-	Selected, Muted       bool
-	OnClick               func()
+	Key             any
+	Lead            func()
+	Title           string
+	Subtitle, Tags  any
+	Badge           func()
+	Selected, Muted bool
+	OnClick         func()
 }
 
 func ListRow(data Row, trailing func(bool)) ui.Element {
+	subStatic, subGet := readAnyString(data.Subtitle)
+	tagsStatic, tagsGet := readAnyString(data.Tags)
+	hasSub := subGet != nil || subStatic != ""
+	hasTags := tagsGet != nil || tagsStatic != ""
 	height := RowDoubleH()
-	if data.Subtitle == "" {
+	if !hasSub {
 		height = RowSingleH()
 	}
 	var el ui.Element
@@ -210,18 +248,22 @@ func ListRow(data Row, trailing func(bool)) ui.Element {
 					color = AccentText
 				}
 				title := Line(data.Title, Strong).Style(s.Shrink(1), s.TextColor(color))
-				if data.Subtitle == "" && data.Tags != "" {
+				if !hasSub && hasTags {
 					title.Style(s.NoShrink(true))
 				}
 				if data.Badge != nil {
 					data.Badge()
 				}
-				if data.Tags != "" {
-					Line(data.Tags, Caption).Style(s.MinWidth(0), s.Shrink(100))
+				if tagsGet != nil {
+					Line(tagsGet, Caption).Style(s.MinWidth(0), s.Shrink(100))
+				} else if tagsStatic != "" {
+					Line(tagsStatic, Caption).Style(s.MinWidth(0), s.Shrink(100))
 				}
 			})
-			if data.Subtitle != "" {
-				Line(data.Subtitle, Caption)
+			if subGet != nil {
+				Line(subGet, Caption)
+			} else if subStatic != "" {
+				Line(subStatic, Caption)
 			}
 		})
 		if trailing != nil {
@@ -355,7 +397,7 @@ func showCellHint[V ui.StringValue](el ui.Element, text V) {
 		}
 	})
 	ui.OnCleanup(stop)
-	ui.Show(func() bool { return show.Get() && readString(text) != "" }, func() {
+	ui.Show(func() bool { return show.Get() && ReadString(text) != "" }, func() {
 		ui.AttachTo(el, ui.Placement{Side: ui.SideBottom, Align: s.Center, Offset: 4}, func(panel ui.Element) {
 			panel.Style(
 				s.Padding(8, 12), s.Radius(RadiusM), s.Background(Surface),
@@ -509,11 +551,11 @@ func NearListEnd[T any, K comparable](list *ui.ListElement[T, K]) bool {
 }
 
 type VersionRowData struct {
-	Title, Subtitle, Channel, Badge, Compatibility, Detail string
-	Tone                                                   Tone
-	Action                                                 string
-	Disabled                                               bool
-	Installing                                             InstallProgress
+	Title, Channel, Compatibility, Detail string
+	Subtitle, Badge, Action               any
+	Tone                                  Tone
+	Disabled                              any
+	Installing                            any
 }
 
 type InstallProgress struct {
@@ -523,31 +565,111 @@ type InstallProgress struct {
 	Cancel            func()
 }
 
-func InstallTail(data InstallProgress, width float32) ui.Element {
-	return ui.Row().Style(s.Width(W(width)), s.NoShrink(true), s.Gap(8), s.Align(s.Center), s.Justify(s.End)).Children(func() {
-		Progress(data.Fraction).Style(s.Width(W(80)), s.Height(4), s.Shrink(1), s.MinWidth(16))
-		Label(fmt.Sprintf("%.0f%%", max(0, data.Fraction)*100), Caption).Style(s.TextColor(Text), s.Width(W(32)), s.NoShrink(true), s.TextAlign(s.End))
-		IconButton(Close, false, data.Cancel).Style(s.Width(28), s.Height(28)).Label(locales.CancelInstallation()).Tooltip(locales.CancelInstallation()).Disabled(data.Canceling)
+func InstallTail(data any, width float32) ui.Element {
+	static, get := installProgressGetter(data)
+	widthAttr := s.Width(s.Fill)
+	if width > 0 {
+		widthAttr = s.Width(W(width))
+	}
+	return ui.Row().Style(widthAttr, s.NoShrink(true), s.Gap(8), s.Align(s.Center), s.Justify(s.End)).Children(func() {
+		if get != nil {
+			Progress(func() float64 { return get().Fraction }).Style(s.Width(W(80)), s.Height(4), s.Shrink(1), s.MinWidth(16))
+			Label(func() string { return fmt.Sprintf("%.0f%%", max(0, get().Fraction)*100) }, Caption).Style(s.TextColor(Text), s.Width(W(32)), s.NoShrink(true), s.TextAlign(s.End))
+			IconButton(Close, false, func() {
+				if fn := get().Cancel; fn != nil {
+					fn()
+				}
+			}).Style(s.Width(28), s.Height(28)).Label(locales.CancelInstallation()).Tooltip(locales.CancelInstallation()).Disabled(func() bool { return get().Canceling })
+			return
+		}
+		Progress(static.Fraction).Style(s.Width(W(80)), s.Height(4), s.Shrink(1), s.MinWidth(16))
+		Label(fmt.Sprintf("%.0f%%", max(0, static.Fraction)*100), Caption).Style(s.TextColor(Text), s.Width(W(32)), s.NoShrink(true), s.TextAlign(s.End))
+		IconButton(Close, false, static.Cancel).Style(s.Width(28), s.Height(28)).Label(locales.CancelInstallation()).Tooltip(locales.CancelInstallation()).Disabled(static.Canceling)
 	})
 }
 
 func VersionRow(data VersionRowData, action func()) ui.Element {
-	if data.Installing.Active {
-		data.Subtitle = locales.Installing2() + " " + data.Installing.Name + " · " + data.Installing.Status
+	subStatic, subGet := readAnyString(data.Subtitle)
+	badgeStatic, badgeGet := readAnyString(data.Badge)
+	actStatic, actGet := readAnyString(data.Action)
+	instStatic, instGet := installProgressGetter(data.Installing)
+
+	subtitle := data.Subtitle
+	if instGet != nil || subGet != nil {
+		subtitle = func() string {
+			p := instStatic
+			if instGet != nil {
+				p = instGet()
+			}
+			if p.Active {
+				return locales.Installing2() + " " + p.Name + " · " + p.Status
+			}
+			if subGet != nil {
+				return subGet()
+			}
+			return subStatic
+		}
+	} else if instStatic.Active {
+		subtitle = locales.Installing2() + " " + instStatic.Name + " · " + instStatic.Status
 	}
-	return ListRow(Row{Title: data.Title, Subtitle: data.Subtitle, OnClick: action, Lead: func() {
+
+	buildSpinner := func() {
+		ui.Spinner().Key("install-spinner").Style(s.Width(16), s.Height(16))
+	}
+	lead := func() {
 		ui.Box().Style(s.Width(W(48)), s.NoShrink(true)).Children(func() {
-			if data.Installing.Active {
-				ui.Spinner().Key("install-spinner").Style(s.Width(16), s.Height(16))
+			if instGet != nil {
+				ui.DynamicOn(func() bool { return instGet().Active }, func(active bool) {
+					if active {
+						buildSpinner()
+					} else {
+						Badge(data.Channel, data.Tone)
+					}
+				})
+				return
+			}
+			if instStatic.Active {
+				buildSpinner()
 			} else {
 				Badge(data.Channel, data.Tone)
 			}
 		})
-	}, Badge: func() {
-		if data.Badge != "" {
-			Badge(data.Badge, AccentTone)
+	}
+	badge := func() {
+		if badgeGet != nil {
+			ui.DynamicOn(badgeGet, func(b string) {
+				if b != "" {
+					Badge(b, AccentTone)
+				}
+			})
+			return
 		}
-	}}, func(bool) {
+		if badgeStatic != "" {
+			Badge(badgeStatic, AccentTone)
+		}
+	}
+	buildInactive := func() {
+		ui.Show(func() bool { return !Compact() }, func() {
+			ui.Column().Style(s.Width(W(160)), s.NoShrink(true), s.Align(s.End)).Children(func() {
+				Line(data.Compatibility, Caption)
+				Line(data.Detail, Caption)
+			})
+		})
+		var btn ui.Element
+		if actGet != nil {
+			btn = Button(actGet, action)
+		} else {
+			btn = Button(actStatic, action)
+		}
+		btn.Style(s.Height(TabH()), s.Width(W(80)), s.Padding(0, 8))
+		if disabled, ok := data.Disabled.(bool); ok {
+			btn.Disabled(disabled)
+		} else {
+			btn.Disabled(func() bool { return readAnyBool(data.Disabled) })
+		}
+	}
+
+	return ListRow(Row{Title: data.Title, Subtitle: subtitle, OnClick: action, Lead: lead, Badge: badge}, func(bool) {
 		tail := func() float32 {
 			if !Compact() {
 				return 248
@@ -555,17 +677,21 @@ func VersionRow(data VersionRowData, action func()) ui.Element {
 			return 160
 		}
 		ui.Row().Style(s.Width(func() s.Length { return s.Px(W(tail())) }), s.NoShrink(true), s.Gap(8), s.Align(s.Center), s.Justify(s.End)).Children(func() {
-			if data.Installing.Active {
-				InstallTail(data.Installing, tail())
+			if instGet != nil {
+				ui.DynamicOn(func() bool { return instGet().Active }, func(active bool) {
+					if active {
+						InstallTail(instGet, 0)
+						return
+					}
+					buildInactive()
+				})
 				return
 			}
-			ui.Show(func() bool { return !Compact() }, func() {
-				ui.Column().Style(s.Width(W(160)), s.NoShrink(true), s.Align(s.End)).Children(func() {
-					Line(data.Compatibility, Caption)
-					Line(data.Detail, Caption)
-				})
-			})
-			Button(data.Action, action).Style(s.Height(TabH()), s.Width(W(80)), s.Padding(0, 8)).Disabled(data.Disabled)
+			if instStatic.Active {
+				InstallTail(instStatic, 0)
+				return
+			}
+			buildInactive()
 		})
 	})
 }

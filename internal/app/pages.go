@@ -53,6 +53,7 @@ func (a *app) homePage() {
 	}, func(_, _ int) {
 		loadRecentIcons()
 	})
+	homeMemo := ui.NewMemoFunc(a.homeData, nil)
 	var stopTimer func()
 	var tick func()
 	tick = func() {
@@ -61,7 +62,9 @@ func (a *app) homePage() {
 				return
 			}
 			a.refreshHome()
-			a.bump(a.homeRev)
+			if len(a.games) > 0 {
+				a.bump(a.homeRev)
+			}
 			tick()
 		})
 	}
@@ -73,7 +76,7 @@ func (a *app) homePage() {
 		}
 	})
 
-	a.pages.home.View(a.homeData, page.HomeActions{
+	a.pages.home.View(homeMemo.Get, page.HomeActions{
 		OpenLibrary:   func() { a.goPage(pageInstances) }, // nav:link
 		OpenDirectory: func() { instance, _ := a.instanceByKey(a.currentVersion()); a.openDirectory(instance.InstanceDir) },
 		Select:        a.selectVersion,
