@@ -483,6 +483,7 @@ func (a *app) downloadPage() {
 		ui.Show(func() bool {
 			a.downloadsRev.Get()
 			a.instancesRev.Get()
+			a.dialogsRev.Get()
 			cat := a.downloadCategory.Get()
 			resourceDetail := a.resources.data.Project != nil && cat != downloadCategoryPack && cat != downloadCategoryGame
 			packDetail := cat == downloadCategoryPack && a.packBrowser.data.Project != nil

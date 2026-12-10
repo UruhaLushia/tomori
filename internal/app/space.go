@@ -80,11 +80,14 @@ func (a *app) assessInstall(id, directory string, kind modpack.Loader) page.Spac
 		return page.SpaceData{}
 	}
 	key := id + "\x00" + directory + "\x00" + kind.ID + "\x00" + kind.Version
+	changed := a.installSpace.key != key
 	a.assessSpace(&a.installSpace, key, func(ctx context.Context, service *launcher.Service) (storage.Report, error) {
 		return service.AssessInstall(ctx, directory, summary, kind)
 	})
-	a.bump(a.instancesRev)
-	a.bump(a.dialogsRev)
+	if changed {
+		a.bump(a.instancesRev)
+		a.bump(a.dialogsRev)
+	}
 	return a.installSpace.data
 }
 
@@ -122,8 +125,6 @@ func (a *app) assessPackSpace() {
 		}
 		return service.AssessPackImport(ctx, directory, info, optional)
 	})
-	a.bump(a.instancesRev)
-	a.bump(a.dialogsRev)
 }
 
 func (a *app) assessResourceSpace(key string, items []resourcecatalog.ResourceUpdate) page.SpaceData {
